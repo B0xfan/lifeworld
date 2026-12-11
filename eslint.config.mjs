@@ -32,6 +32,6 @@ export default defineConfig([
     rules: { ...Object.fromEntries([...UNSAFE, ...SECURITY].map((r) => [r, 'error'])), ...Object.fromEntries(OFF.map((r) => [r, 'off'])), 'eslint-comments/require-description': 'error',
       'obsidianmd/ui/sentence-case': ['warn', { brands: BRANDS, ignoreRegex: NOT_SENTENCES }] },
   },
-  // What the scanner ignores (build output, tests, build scripts, docs), plus this repo's frozen test vault.
-  globalIgnores(['node_modules', 'dist', 'build', 'main.js', 'tests/**', 'scripts/**', 'docs/**', '**/*.mjs', '**/*.cjs']),
+  // What the scanner ignores (build output, tests, build scripts, docs), plus this repo's frozen test vault and the local job copies, backups and session notes.
+  globalIgnores(['.factory-worktrees', '.backups', '.remember', 'node_modules', 'dist', 'build', 'main.js', 'tests/**', 'scripts/**', 'docs/**', '**/*.mjs', '**/*.cjs']),
 ]);
