@@ -1384,6 +1384,8 @@ class DatePickModal extends Modal {
       return false;
     });
     this.draw();
+    // Obsidian moves focus to the first button once the box is open; the chosen day takes it back, so Enter sets it.
+    window.setTimeout(() => { const c = this.contentEl.querySelector('.is-chosen'); if (c instanceof HTMLElement) c.focus(); }, 0);
   }
   /** @param {string} day */
   set(day) { this.close(); this.done(day); }
