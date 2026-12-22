@@ -97,6 +97,22 @@ a.tag.lw-bt-type[data-lw-type]::after { content: attr(data-lw-type); font-size: 
 .lw-bt-warn { color: var(--text-warning); }
 .lw-bt-warn:empty { display: none; }
 .lw-bt-wide, .lw-bt-date { width: 100%; }
+/* Date chips and the date box (date-shortcut job; mockup-date-shortcut.html). */
+.lw-date-chip, a.internal-link.lw-date-chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px 0 5px; border-radius: var(--radius-s); color: var(--text-accent); background-color: color-mix(in srgb, var(--interactive-accent) 13%, transparent); font-size: 0.92em; white-space: nowrap; text-decoration: none; cursor: pointer; }
+.lw-date-chip.is-past, a.internal-link.lw-date-chip.is-past { color: var(--text-faint); background-color: color-mix(in srgb, var(--text-faint) 14%, transparent); }
+.lw-date-icon { display: inline-flex; --icon-size: 0.95em; --icon-stroke: 2px; }
+.lw-date-icon svg { width: var(--icon-size); height: var(--icon-size); }
+.lw-date-modal { width: min(340px, 100%); }
+.lw-date-head { display: flex; align-items: center; gap: var(--size-4-1); margin-bottom: var(--size-4-2); }
+.lw-date-month { flex: 1 1 auto; font-weight: var(--font-semibold); }
+.lw-date-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.lw-date-wd { padding: 2px 0; color: var(--text-muted); font-size: var(--font-smallest); }
+button.lw-date-day { height: auto; padding: 5px 0; border: 0; border-radius: var(--radius-s); background: none; box-shadow: none; color: var(--text-normal); font-size: var(--font-ui-small); }
+button.lw-date-day:hover { background-color: var(--background-modifier-hover); }
+button.lw-date-day.is-out { color: var(--text-faint); }
+button.lw-date-day.is-today { outline: 1px solid var(--interactive-accent); outline-offset: -1px; }
+button.lw-date-day.is-chosen { background-color: var(--interactive-accent); color: var(--text-on-accent); }
+.lw-date-buttons { flex-wrap: wrap; border-top: 0; padding-top: var(--size-4-3); }
 /* Tana-style outline look (criterion 6): round dots, a ring on folded bullets, lines down to the children. */
 body.lw-outline { --list-bullet-radius: 50%; --list-bullet-size: 0.35em; --indentation-guide-width: 1px; --indentation-guide-color: var(--background-modifier-border-hover); --indentation-guide-color-active: var(--text-faint); }
 body.lw-outline .is-collapsed .list-bullet::after, body.lw-outline .is-collapsed ~ .cm-formatting-list .list-bullet::after { box-shadow: 0 0 0 4px var(--background-modifier-border-hover); }

@@ -4,6 +4,8 @@
 // the same "Field:: value" form Dataview reads.
 'use strict';
 
+import { pad2, addDays, daysBetween, weekdayOf, partsOf } from '../core/dates';
+
 /** @typedef {{ name: string, kind: 'text' | 'date' | 'choice' | 'link', options?: string[], default?: string, to?: string }} BtField */
 /** @typedef {{ name: string, color: string, aliases: string[], fields: BtField[], where: 'note' | 'folder', folder?: string, props?: Record<string, string> }} BtType */
 
@@ -504,6 +506,68 @@ function sortRows(rows, sort) {
   return rows.slice().sort((a, b) => { const x = val(a); const y = val(b); if (!x || !y) return (!x ? 1 : 0) - (!y ? 1 : 0); const c = x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }); return sort.desc ? -c : c; });
 }
 
+/* ---- dates in a line (date-shortcut job, approved mockup-date-shortcut.html) ------------------------------ */
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+// "Wed, Dec 23"; another year than today's adds it ("Fri, Jan 1, 2027"); short leaves the weekday off.
+/** @param {string} day @param {string} today @param {boolean} [short] */
+function dayText(day, today, short) {
+  const { y, m, d } = partsOf(day);
+  const s = `${MONTHS[m - 1].slice(0, 3)} ${d}${y === partsOf(today).y ? '' : `, ${y}`}`;
+  return short ? s : `${DAY_NAMES[weekdayOf(day)].slice(0, 3)}, ${s}`;
+}
+// A date chip's words (criterion 6): Today, Tomorrow and Yesterday by name.
+/** @param {string} day @param {string} today */
+function chipText(day, today) {
+  const n = daysBetween(today, day);
+  return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : dayText(day, today);
+}
+/** @typedef {{ name: string, day: string, right: string }} DateRow */
+// "@Date/" (criterion 2): Today, Tomorrow, then the next six days by weekday name.
+/** @param {string} today @returns {DateRow[]} */
+function dateMenu(today) {
+  return Array.from({ length: 8 }, (_, i) => {
+    const day = addDays(today, i);
+    return { name: i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : DAY_NAMES[weekdayOf(day)], day, right: dayText(day, today, i > 1) };
+  });
+}
+// The dates a typed "@..." can mean (criterion 3): tod, tom, yes, fri, next fri, dec 30, 30 dec, 2026-12-30.
+// A weekday is the next one after today; a month and day with no year is the next one to come.
+/** @param {string} typed @param {string} today @returns {DateRow[]} */
+function datesFor(typed, today) {
+  const s = low(typed).replace(/\s+/g, ' ');
+  /** @type {DateRow[]} */
+  const out = [];
+  /** @param {string} name @param {string | null} day */
+  const add = (name, day) => { if (day && !out.some((o) => o.day === day)) out.push({ name, day, right: dayText(day, today) }); };
+  if (s.length < 2) return out;
+  for (const [w, n] of /** @type {[string, number][]} */ ([['today', 0], ['tomorrow', 1], ['yesterday', -1]])) if (w.startsWith(s)) add(w[0].toUpperCase() + w.slice(1), addDays(today, n));
+  const wd = /^(next )?([a-z]{2,})$/.exec(s);
+  if (wd) {
+    DAY_NAMES.forEach((name, i) => {
+      if (!low(name).startsWith(wd[2])) return;
+      const ahead = ((i - weekdayOf(today) + 6) % 7) + 1;
+      if (!wd[1]) add(name, addDays(today, ahead));
+      add(`Next ${name}`, addDays(today, ahead + 7));
+    });
+  }
+  /** @param {number} y @param {number} m @param {number} d */
+  const real = (y, m, d) => (m >= 1 && m <= 12 && d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate() ? `${y}-${pad2(m)}-${pad2(d)}` : null);
+  const md = /^([a-z]{3,})\.? (\d{1,2})$/.exec(s) || /^(\d{1,2}) ([a-z]{3,})$/.exec(s);
+  if (md) {
+    const [word, num] = /\d/.test(md[1]) ? [md[2], md[1]] : [md[1], md[2]];
+    const m = MONTHS.findIndex((x) => low(x).startsWith(word)) + 1;
+    const y = partsOf(today).y;
+    const now = m ? real(y, m, Number(num)) : null;
+    // Feb 29 passed this year: the next one to come may be years away, so none is offered.
+    const day = now && now < today ? real(y + 1, m, Number(num)) : now;
+    if (day) add(dayText(day, today), day);
+  }
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (iso) { const day = real(Number(iso[1]), Number(iso[2]), Number(iso[3])); if (day) add(dayText(day, today), day); }
+  return out;
+}
+
 // Up to two initials for the person pill: "Mara" -> "MA", "Ada Lovelace" -> "AL".
 /** @param {string} name */
 function initials(name) {
@@ -513,4 +577,4 @@ function initials(name) {
   return (Array.from(w[0])[0] + Array.from(w[w.length - 1])[0]).toUpperCase();
 }
 
-export { COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, initials };
+export { COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, initials, DAY_NAMES, MONTHS, dayText, chipText, dateMenu, datesFor };

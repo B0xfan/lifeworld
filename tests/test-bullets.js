@@ -231,3 +231,31 @@ assert.strictEqual(L.noteLinkFor(body, lk(body, ['People/Ann.md']), 'Projects'),
 body = '[[Ann]]';
 assert.strictEqual(L.noteLinkFor(body, lk(body, ['']), '').from, 0, 'a line that is one link names the note');
 assert.deepStrictEqual(L.pickLinks(['[[Ann]]', '[[Ann|A]]', '[[Bob]]'], '[[Ann]]'), ['[[Bob]]'], 'a person listed twice goes in one pick');
+
+// Date shortcut (date-shortcut job). Today is Tuesday 2026-12-22, as in the approved mockup.
+const T = '2026-12-22';
+assert.deepStrictEqual(L.dateMenu(T).map((r) => `${r.name}|${r.day}|${r.right}`), ['Today|2026-12-22|Tue, Dec 22', 'Tomorrow|2026-12-23|Wed, Dec 23', 'Thursday|2026-12-24|Dec 24', 'Friday|2026-12-25|Dec 25',
+  'Saturday|2026-12-26|Dec 26', 'Sunday|2026-12-27|Dec 27', 'Monday|2026-12-28|Dec 28', 'Tuesday|2026-12-29|Dec 29'], 'criterion 2: Today, Tomorrow, the next six days by name');
+const dt = (q) => L.datesFor(q, T).map((r) => `${r.name}|${r.day}`);
+assert.deepStrictEqual(dt('tod'), ['Today|2026-12-22']);
+assert.deepStrictEqual(dt('TOM'), ['Tomorrow|2026-12-23']);
+assert.deepStrictEqual(dt('yes'), ['Yesterday|2026-12-21']);
+assert.deepStrictEqual(dt('to'), ['Today|2026-12-22', 'Tomorrow|2026-12-23']);
+assert.deepStrictEqual(dt('t'), [], 'one letter: no dates (it is still a name being typed)');
+assert.deepStrictEqual(dt('fri'), ['Friday|2026-12-25', 'Next Friday|2027-01-01'], 'mockup step 3');
+assert.deepStrictEqual(dt('next fri'), ['Next Friday|2027-01-01']);
+assert.deepStrictEqual(dt('tue'), ['Tuesday|2026-12-29', 'Next Tuesday|2027-01-05'], 'a weekday named today is next week, never today');
+assert.deepStrictEqual(dt('wed'), ['Wednesday|2026-12-23', 'Next Wednesday|2026-12-30'], 'tomorrow by its weekday name');
+assert.deepStrictEqual(dt('dec 30'), ['Wed, Dec 30|2026-12-30']);
+assert.deepStrictEqual(dt('30 dec'), ['Wed, Dec 30|2026-12-30']);
+assert.deepStrictEqual(dt('december 22'), ['Tue, Dec 22|2026-12-22'], 'today is still to come');
+assert.deepStrictEqual(dt('dec 21'), ['Tue, Dec 21, 2027|2027-12-21'], 'a day passed this year: next year, with the year shown');
+assert.deepStrictEqual(dt('feb 29'), [], '2027 has no Feb 29');
+assert.deepStrictEqual(dt('feb 30'), []);
+assert.deepStrictEqual(dt('2026-12-30'), ['Wed, Dec 30|2026-12-30']);
+assert.deepStrictEqual(dt('2025-03-04'), ['Tue, Mar 4, 2025|2025-03-04'], 'a full date can be in the past');
+assert.deepStrictEqual(dt('2026-13-01'), []);
+assert.deepStrictEqual(dt('ann lee'), []);
+assert.deepStrictEqual(dt('decision'), [], 'a word that only starts like a month is no date');
+assert.deepStrictEqual(['2026-12-22', '2026-12-23', '2026-12-21', '2026-12-30', '2027-03-04'].map((d) => L.chipText(d, T)), ['Today', 'Tomorrow', 'Yesterday', 'Wed, Dec 30', 'Thu, Mar 4, 2027'], 'criterion 6');
+console.log('date shortcut self-check: OK');
