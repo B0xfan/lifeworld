@@ -687,7 +687,8 @@ function fieldChange(lines, i, name, to) {
 /** @param {string[]} lines @param {BtType} type @param {Record<string, string>} values @returns {{ line: number, change: Change }} */
 function rowChange(lines, type, values) {
   let fence = ''; let open = lines.length;
-  lines.forEach((l, i) => { const was = fence; fence = fenceAfter(fence, l); if (!was && fence) open = i; });
+  // A block may open on a bullet ("- ```js"), so the marker is not part of the fence test here.
+  lines.forEach((l, i) => { const was = fence; fence = fenceAfter(fence, l.replace(/^(\s*)([-*+]|\d+[.)])\s+(?=[`~]{3})/, '$1')); if (!was && fence) open = i; });
   const end = fence ? open : lines.length;
   const blank = fence ? 1 : 2;
   const row = [`- #${type.name}`, ...(type.where === 'note' ? fieldLinesFor(type, '', [], values) : [])].join('\n');

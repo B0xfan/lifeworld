@@ -329,6 +329,7 @@ for (const [before, after, line] of [
 }
 assert.ok(L.rowChange(['x'], post, L.whereValues([{ field: 'Status', not: false, value: 'Draft' }, { field: 'Publish', not: true, value: 'empty' }], post.fields)).change.text.includes('Status:: Draft'), 'a new row passes the where line');
 assert.strictEqual(L.rowChange(['- x'], { ...post, where: 'folder' }, {}).change.text, '\n- #Post\n\n', 'a type with its own notes: no field lines');
+assert.strictEqual(L.rowChange(['- ```js', '  foo()', '  ```'], { ...post, where: 'folder' }, {}).change.from.line, 2, 'review r2: a closed code block on a bullet is not open; the row goes after it');
 // Review fixes. 8: a row is found again by its words and the lines under it; in doubt, nothing is written.
 const blanks = '- #Post\n\t- Status:: \n- #Post\n\t- Status:: ';
 const rowsOf = (s) => L.rowsIn(s, post);
