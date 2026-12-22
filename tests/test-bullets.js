@@ -65,8 +65,8 @@ assert.deepStrictEqual(L.fieldLinesFor({ ...decision, fields: [{ name: 'Final', 
 // Criterion 5: bullets in a note, the query, filters and sort.
 const text = ['# Call', '- Fav #Decision', '\t- Decided by:: Mara', '\t- Final:: not yet', '```', '- Hidden #Decision', '```', '- Sale #decision', '\t- Final:: yes', '- Plain'].join('\n');
 assert.deepStrictEqual(L.bulletsIn(text, decision), [
-  { line: 1, text: 'Fav', fields: { 'decided by': 'Mara', final: 'not yet' } },
-  { line: 7, text: 'Sale', fields: { final: 'yes' } },
+  { line: 1, raw: '- Fav #Decision', text: 'Fav', fields: { 'decided by': 'Mara', final: 'not yet' } },
+  { line: 7, raw: '- Sale #decision', text: 'Sale', fields: { final: 'yes' } },
 ]);
 const q = L.parseQuery('type: Decision\nwhere: Final is not yet\nproject: this one\nsort: Decided by desc', types);
 assert.strictEqual(q.type, decision);
@@ -268,3 +268,65 @@ assert.deepStrictEqual(dt('this friday').map((r) => r.split('|')[1]), ['2026-12-
 assert.deepStrictEqual(dt('sept 3').map((r) => r.split('|')[1]), ['2027-09-03']);
 assert.deepStrictEqual(['2026-12-22', '2026-12-23', '2026-12-21', '2026-12-30', '2027-03-04'].map((d) => L.chipText(d, T)), ['Today', 'Tomorrow', 'Yesterday', 'Wed, Dec 30', 'Thu, Mar 4, 2027'], 'criterion 6');
 console.log('date shortcut self-check: OK');
+
+// The table (bullet-table job): rows are bullets, columns are the type's fields. Sample rows as in the approved mockup.
+const post = L.cleanTypes([{ name: 'Post', where: 'note', fields: [{ name: 'Status', kind: 'choice', options: ['Draft', 'Published'] }, { name: 'Publish', kind: 'date' }, { name: 'Impressions', kind: 'number' }] }])[0];
+assert.strictEqual(post.fields[2].kind, 'number', 'criterion 7: Number is a saved kind');
+// Criterion 8: numbers, Sum and Average.
+assert.deepStrictEqual(['1240', '1,240', ' 860 ', '-3.5', '.5', '0', '', undefined, 'about 500', '1,24', '12 000', '$5', '1.2.3', '-', '1e3', 'NaN'].map(L.parseNumber), [1240, 1240, 860, -3.5, 0.5, 0, null, null, null, null, null, null, null, null, null, null]);
+assert.deepStrictEqual(L.totals(['1240', '', '860', 'about 500']), { sum: '2,100', average: '1,050' }, 'the mockup: empty and "about 500" left out');
+assert.deepStrictEqual(L.totals(['', 'about 500']), { sum: '0', average: '–' }, 'no numbers: never "Not a number"');
+assert.deepStrictEqual(L.totals([]), { sum: '0', average: '–' });
+assert.deepStrictEqual(L.totals(['0.1', '0.2', '0']), { sum: '0.3', average: '0.1' }, 'a 0 counts; no 0.30000000000000004');
+assert.strictEqual(L.parseNumber(L.formatNumber(-1234567.25)), -1234567.25, 'what is shown reads back');
+// Criterion 9: sort, reverse, clear; numbers by size, empty cells last both ways.
+assert.deepStrictEqual([L.nextSort(null, 'Publish'), L.nextSort({ field: 'publish', desc: false }, 'Publish'), L.nextSort({ field: 'Publish', desc: true }, 'Publish'), L.nextSort({ field: 'Status', desc: true }, 'Publish')],
+  [{ field: 'Publish', desc: false }, { field: 'Publish', desc: true }, null, { field: 'Publish', desc: false }]);
+const nrows = ['860', '', '1,240', 'about 500', '-2'].map((v) => ({ text: v, note: 'n', fields: { impressions: v } }));
+const byNum = (desc) => L.sortRows(nrows, { field: 'Impressions', desc }, (v) => L.parseNumber(v) ?? v).map((r) => r.text);
+assert.deepStrictEqual(byNum(false), ['-2', '860', '1,240', 'about 500', '']);
+assert.deepStrictEqual(byNum(true), ['1,240', '860', '-2', 'about 500', '']);
+assert.deepStrictEqual(L.sortRows([{ text: 'b', note: 'z', fields: { note: '1' } }, { text: 'a', note: 'y', fields: { note: '2' } }], { field: 'Note', desc: false }).map((r) => r.text), ['b', 'a'], 'a field called Note wins over the note name');
+// Criteria 2, 9, 10: the block's own lines.
+const src = 'title: Content plan\ntype: Post\nsort: Publish';
+const q1 = L.parseQuery(`${src}\nnote: this one`, [post]);
+assert.deepStrictEqual([q1.title, q1.note, q1.sort], ['Content plan', true, { field: 'Publish', desc: false }]);
+assert.deepStrictEqual([L.parseQuery('type: Post', [post]).title, L.parseQuery('type: Post', [post]).note], ['', false], 'criterion 13: an old block has no title');
+assert.ok(L.parseQuery('type: Post\nnote: that one', [post]).error);
+assert.strictEqual(L.setQueryLine(src, 'sort', 'Publish desc'), 'title: Content plan\ntype: Post\nsort: Publish desc');
+assert.strictEqual(L.setQueryLine(src, 'sort', ''), 'title: Content plan\ntype: Post');
+assert.strictEqual(L.setQueryLine('type: Post\n', 'title', 'Plan: 2027'), 'title: Plan: 2027\ntype: Post');
+assert.strictEqual(L.parseQuery('title: Plan: 2027\ntype: Post', [post]).title, 'Plan: 2027');
+assert.strictEqual(L.setQueryLine('Sort: A\ntype: Post\nsort: B', 'sort', 'C'), 'sort: C\ntype: Post', 'one line of each kind is left');
+const apply = (s, c) => L.applyChange(s.split('\n'), c);
+const two = `${L.tableBlock('', 'Post')}\nwords\n${L.tableBlock('', 'Post')}`;
+assert.strictEqual(apply(two, L.blockChange(two.split('\n'), 'type: Post', 4, 'type: Post\nnote: this one')), `${L.tableBlock('', 'Post')}\nwords\n\`\`\`lifeworld-bullets\ntype: Post\nnote: this one\n\`\`\``, 'the block at that line, of two alike');
+assert.strictEqual(L.blockChange(two.split('\n'), 'type: Other', 0, 'x'), null, 'changed meanwhile: nothing written');
+// Criterion 6: a cell writes its own field line and nothing else.
+const doc = '# Plan\n- Launch post #Post\n\t- Status:: Published\n\t\t- by Mara\n\t- Impressions::\n\t- a remark\n- Other #Post';
+const put = (s, i, name, v) => apply(s, L.fieldChange(s.split('\n'), i, name, () => v));
+assert.strictEqual(put(doc, 1, 'status', 'Draft'), doc.replace('Published', 'Draft'));
+assert.strictEqual(put(doc, 1, 'Impressions', '1240'), doc.replace('Impressions::', 'Impressions:: 1240'));
+assert.strictEqual(put(doc, 1, 'Status', ''), doc.replace('Published', ''));
+assert.strictEqual(put(doc, 1, 'Clicks', '5'), doc.replace('\t- Impressions::', '\t- Impressions::\n\t- Clicks:: 5'), 'a new column: its line goes after the other fields');
+assert.strictEqual(put('- A #Post\n\t- Status:: Draft\n\t\t- by Mara', 0, 'Clicks', '5'), '- A #Post\n\t- Status:: Draft\n\t\t- by Mara\n\t- Clicks:: 5', "not between a field and that field's own lines");
+assert.strictEqual(put(doc, 6, 'Clicks', '5'), `${doc}\n\t- Clicks:: 5`);
+const spaced = put('- A #Post\n  - a remark', 0, 'Clicks', '5');
+assert.strictEqual(spaced, '- A #Post\n  - Clicks:: 5\n  - a remark', 'indented like the lines there');
+assert.deepStrictEqual(L.bulletsIn(spaced, post)[0].fields, { clicks: '5' }, 'and read back');
+const t2 = (s, w) => apply(s, L.titleChange(s.split('\n'), 0, w));
+assert.deepStrictEqual([t2('- [ ] Old words #post', 'New'), t2('- #Post', 'New'), t2('- Old #Post', ''), t2('  1. Old #Post', 'See [[A]] #x')], ['- [ ] New #post', '- New #Post', '- #Post', '  1. See [[A]] #x #Post']);
+assert.deepStrictEqual([L.findRow(['a', 'b'], { line: 1, raw: 'b' }), L.findRow(['x', 'a', 'b'], { line: 1, raw: 'b' }), L.findRow(['b', 'x', 'b'], { line: 1, raw: 'b' }), L.findRow(['a'], { line: 3, raw: 'b' })], [1, 2, -1, -1], 'moved: found again; two alike or gone: not guessed');
+// Criterion 5: a row at the note's end.
+for (const [before, after, line] of [
+  ['```x\n```', '```x\n```\n\n- #Post\n\t- Status:: \n\t- Publish:: \n\t- Impressions:: \n\n', 3],
+  ['- A #Post\n\t- Status:: Draft\n\n', '- A #Post\n\t- Status:: Draft\n- #Post\n\t- Status:: \n\t- Publish:: \n\t- Impressions:: \n\n', 2],
+]) {
+  const r = L.rowChange(before.split('\n'), post, {});
+  assert.strictEqual(apply(before, r.change), after);
+  assert.strictEqual(r.line, line);
+  assert.strictEqual(after.split('\n')[line], '- #Post');
+}
+assert.ok(L.rowChange(['x'], post, L.whereValues([{ field: 'Status', not: false, value: 'Draft' }, { field: 'Publish', not: true, value: 'empty' }])).change.text.includes('Status:: Draft'), 'a new row passes the where line');
+assert.strictEqual(L.rowChange(['- x'], { ...post, where: 'folder' }, {}).change.text, '\n- #Post\n\n', 'a type with its own notes: no field lines');
+console.log('bullet table self-check: OK');

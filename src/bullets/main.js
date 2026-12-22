@@ -4,7 +4,7 @@
 // own corner of the settings file under "bullets". Rules with no Obsidian in them: ./logic.js.
 'use strict';
 
-import { Notice, Modal, Setting, EditorSuggest, SuggestModal, TFile, TFolder, Menu, FuzzySuggestModal, MarkdownRenderChild, Keymap, Platform, setIcon, normalizePath, editorLivePreviewField, editorInfoField, moment } from 'obsidian';
+import { Notice, Modal, Setting, EditorSuggest, SuggestModal, TFile, TFolder, Menu, FuzzySuggestModal, MarkdownRenderChild, MarkdownView, Keymap, Platform, setIcon, normalizePath, editorLivePreviewField, editorInfoField, moment } from 'obsidian';
 import * as L from './logic';
 import { PARTS } from '../core/parts';
 import { understand, quickAddPlan } from '../core/quickadd';
@@ -39,6 +39,12 @@ function iconBox(el, t, icon) {
 // A name typed for a new note, with the characters a file name cannot hold taken out.
 /** @param {string} s */
 const cleanName = (s) => s.replace(/[\\/:*?"<>|#^[\]]/g, '').trim();
+// Text and Number are typed in; the other kinds have a picker.
+/** @param {{ kind: BtField['kind'] }} fd */
+const isTyped = (fd) => fd.kind === 'text' || fd.kind === 'number';
+const KIND_ICONS = { text: 'type', date: 'calendar', number: 'hash', choice: 'circle-check', link: 'link' };
+/** @param {string} what @param {unknown} e */
+const failed = (what, e) => { console.error(`[LifeWorld] ${what}`, e); new Notice(`That did not work. ${e instanceof Error ? e.message : ''}`.trim()); };
 /** @param {string} s */
 const low = (s) => String(s || '').toLowerCase();
 // A note path's name: "a/b/Mara.md" -> "Mara".
@@ -148,6 +154,13 @@ class Bullets {
     }
     return null;
   }
+  // The day a date field holds: "[[daily note]]" or "2026-12-30", nothing else with it; null otherwise.
+  /** @param {string} v */
+  dayOfValue(v) {
+    const m = /^\[\[([^\]|#^]+)(?:\|[^\]]*)?\]\]$/.exec(v.trim());
+    const s = m ? m[1].trim() : v.trim();
+    return this.dayOfLink(s) || (moment && /** @type {MomentFn} */ (/** @type {unknown} */ (moment))(s, 'YYYY-MM-DD', true).isValid() ? s : null);
+  }
   // Opens the day's note: the one the link finds, else its daily note made as Daily notes would (criteria 7, 9, 13).
   /** @param {string} day @param {string} linkpath @param {string} from @param {import('obsidian').PaneType | boolean} newTab */
   async openDay(day, linkpath, from, newTab) {
@@ -167,14 +180,15 @@ class Bullets {
     }
   }
   // A date chip: calendar icon and "Wed, Dec 23", accent from today on, faint once passed (criteria 6, 8).
-  /** @param {HTMLElement} el @param {string} day */
-  fillDateChip(el, day) {
+  // short: a table cell's "Dec 23", never faint (bullet-table mockup).
+  /** @param {HTMLElement} el @param {string} day @param {boolean} [short] */
+  fillDateChip(el, day, short) {
     const today = dayOf(new Date());
     el.empty();
     el.addClass('lw-date-chip');
-    el.toggleClass('is-past', day < today);
+    el.toggleClass('is-past', !short && day < today);
     setIcon(el.createSpan({ cls: 'lw-date-icon' }), 'calendar');
-    el.appendText(L.chipText(day, today));
+    el.appendText(short ? L.dayText(day, today, true) : L.chipText(day, today));
     return el;
   }
 
@@ -190,7 +204,15 @@ class Bullets {
     const list = this.app.workspace.editorSuggest && this.app.workspace.editorSuggest.suggests;
     if (Array.isArray(list) && list.includes(menu)) { list.splice(list.indexOf(menu), 1); list.unshift(menu); }
     p.registerMarkdownPostProcessor((el, ctx) => this.postProcess(el, ctx));
-    p.registerMarkdownCodeBlockProcessor('lifeworld-bullets', (src, el, ctx) => { ctx.addChild(new LiveList(this, src, el, ctx.sourcePath)); });
+    p.registerMarkdownCodeBlockProcessor('lifeworld-bullets', (src, el, ctx) => { ctx.addChild(new LiveList(this, src, el, ctx)); });
+    p.addCommand({ id: 'insert-table', name: 'Insert table', editorCheckCallback: (checking, editor, ctx) => {
+      if (!this.canInsertTable(editor, ctx.file)) return false;
+      if (!checking) new TableModal(this, (title, type) => this.insertTable(editor, title, type)).open();
+      return true;
+    } });
+    p.registerEvent(this.app.workspace.on('editor-menu', (m, editor, info) => {
+      if (this.canInsertTable(editor, info.file)) m.addItem((it) => it.setTitle('Insert table').setIcon('table').onClick(() => new TableModal(this, (title, type) => this.insertTable(editor, title, type)).open()));
+    }));
     /** @type {import('@codemirror/state').Extension[]} */
     const ext = [];
     p.registerEditorExtension(ext);
@@ -229,6 +251,54 @@ class Bullets {
       for (const el of /** @type {HTMLElement[]} */ (Array.from(document.querySelectorAll('.lw-bt-rows[data-path]')))) if (!el.dataset.cm) this.fillRows(el);
       for (const l of this.lists) l.drawSoon();
     }, 150);
+  }
+
+  /* ---- the table (bullet-table job) --------------------------------------------------------------------- */
+  // Not in code (nor right after its opening line) and not in the properties at the top.
+  /** @param {import('obsidian').Editor} editor @param {TFile | null} file */
+  canInsertTable(editor, file) {
+    if (!file || !this.on()) return false;
+    const { line } = editor.getCursor();
+    return !this.inFence(editor, line) && !this.inFence(editor, line + 1) && !this.inProperties(editor, line) && !(line === 0 && editor.getLine(0) === '---');
+  }
+  // The block goes on the cursor's empty line, else under the line; a bullet's indented lines stay with it (criterion 1).
+  /** @param {import('obsidian').Editor} editor @param {string} title @param {BtType} type */
+  insertTable(editor, title, type) {
+    const lines = this.docLines(editor);
+    let { line } = editor.getCursor();
+    const empty = !lines[line].trim();
+    if (!empty) while (line + 1 < lines.length && /^\s+\S/.test(lines[line + 1])) line++;
+    const at = { line, ch: lines[line].length };
+    const block = `${empty ? '' : '\n\n'}${L.tableBlock(title, type.name)}`;
+    const next = lines[line + 1];
+    editor.transaction({ changes: [{ from: empty ? { line, ch: 0 } : at, to: at, text: block + (next !== undefined && !next.trim() ? '' : '\n') }] });
+    // Past the block, or it would show as its text.
+    editor.setCursor({ line: line + block.split('\n').length, ch: 0 });
+  }
+  // The editor a note is open in, for one Cmd+Z there; null when it is closed or in Reading view.
+  /** @param {string} path @returns {import('obsidian').Editor | null} */
+  editorOf(path) {
+    for (const l of this.app.workspace.getLeavesOfType('markdown')) if (l.view instanceof MarkdownView && l.view.file && l.view.file.path === path && l.view.getMode() === 'source') return l.view.editor;
+    return null;
+  }
+  // One change to a note's text, through its open editor or the file. make: null when its line is not there any more.
+  /** @param {string} path @param {(lines: string[]) => import('./logic').Change | null} make @returns {Promise<boolean>} */
+  async editNote(path, make) {
+    const editor = this.editorOf(path);
+    if (editor) {
+      const c = make(this.docLines(editor));
+      if (c) editor.transaction({ changes: [c] });
+      return !!c;
+    }
+    const f = this.app.vault.getAbstractFileByPath(path);
+    let done = false;
+    if (f instanceof TFile) await this.app.vault.process(f, (text) => {
+      const lines = text.split('\n');
+      const c = make(lines);
+      done = !!c;
+      return c ? L.applyChange(lines, c) : text;
+    });
+    return done;
   }
 
   /* ---- the # menu: what picking a choice does (criterion 2, 10) ---------------------------------------- */
@@ -482,9 +552,15 @@ class Bullets {
     for (const fd of type.fields) {
       const v = L.prop(fm, fd.name);
       const text = v == null ? '' : Array.isArray(v) ? v.map(String).join(', ') : String(v);
-      this.row(el, fd.name, L.plain(text), fd.kind === 'text' ? null : (e) => this.pickValue(e, fd, (val) => this.app.fileManager.processFrontMatter(f, (m) => { this.writeProp(m, fd, val); })),
-        fd.kind === 'text' ? () => this.askText(fd.name, text, (val) => this.app.fileManager.processFrontMatter(f, (m) => { m[L.propKey(fd.name)] = val || null; })) : null);
+      this.row(el, fd.name, L.plain(text), isTyped(fd) ? null : (e) => this.pickValue(e, fd, (val) => this.app.fileManager.processFrontMatter(f, (m) => { this.writeProp(m, fd, val); })),
+        isTyped(fd) ? () => this.askText(fd.name, text, (val) => this.app.fileManager.processFrontMatter(f, (m) => this.writeTyped(m, fd, val))) : null);
     }
+  }
+  // A typed value into a note's property; a Number field's number is saved as a number.
+  /** @param {Fm} m @param {BtField} fd @param {string} val */
+  writeTyped(m, fd, val) {
+    const n = fd.kind === 'number' ? L.parseNumber(val) : null;
+    m[L.propKey(fd.name)] = n === null ? val || null : n;
   }
   // A picked value into a note's property: a link joins the links there (a list once there are two), or comes off.
   /** @param {Fm} m @param {BtField} fd @param {string | null} val */
@@ -628,7 +704,7 @@ class Bullets {
       item.insertBefore(label, first);
       const hasValue = Array.from(item.childNodes).some((n) => n !== label && !(n.nodeType === 1 && /^(UL|OL)$/.test(/** @type {Element} */ (n).tagName)) && (n.textContent || '').trim());
       if (!hasValue) label.after(createSpan({ cls: 'lw-bt-value is-empty', text: 'Add…' }));
-      if (!fd || fd.kind === 'text') continue;
+      if (!fd || isTyped(fd)) continue;
       const caret = createSpan({ cls: 'lw-bt-caret is-button', attr: { role: 'button', tabindex: '0', 'aria-label': `Pick ${fd.name}` } });
       setIcon(caret, 'chevron-down');
       const sub2 = item.querySelector(':scope > ul');
@@ -768,7 +844,7 @@ class Bullets {
             const ln = view.state.doc.line(lineNo);
             const fl = L.fieldLine(ln.text);
             if (!fl || low(fl.name) !== low(r.name)) return;
-            if (fd.kind === 'text') { view.dispatch({ selection: { anchor: ln.from + fl.valueAt } }); view.focus(); return; }
+            if (isTyped(fd)) { view.dispatch({ selection: { anchor: ln.from + fl.valueAt } }); view.focus(); return; }
             pickValue(/** @type {MouseEvent} */ (e), fd, (val) => {
               const now = lineNo <= view.state.doc.lines ? view.state.doc.line(lineNo) : null;
               const fl2 = now ? L.fieldLine(now.text) : null;
@@ -791,15 +867,15 @@ class Bullets {
       /** @param {import('@codemirror/view').EditorView} view */
       toDOM(view) {
         // The whole tail ("Add…" and the arrow) is the button: a text field puts the cursor in its value to type.
-        const el = createSpan({ cls: 'lw-bt-tail is-button', attr: { role: 'button', tabindex: '0', 'aria-label': `${this.fd.kind === 'text' ? 'Type' : 'Pick'} ${this.fd.name}` } });
+        const el = createSpan({ cls: 'lw-bt-tail is-button', attr: { role: 'button', tabindex: '0', 'aria-label': `${isTyped(this.fd) ? 'Type' : 'Pick'} ${this.fd.name}` } });
         if (this.empty) el.createSpan({ cls: 'lw-bt-value is-empty', text: 'Add…' });
-        if (this.fd.kind !== 'text') setIcon(el.createSpan({ cls: 'lw-bt-caret' }), 'chevron-down');
+        if (!isTyped(this.fd)) setIcon(el.createSpan({ cls: 'lw-bt-caret' }), 'chevron-down');
         el.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
         /** @param {MouseEvent | KeyboardEvent} e */
         const go = (e) => {
           e.preventDefault(); e.stopPropagation();
           const lineNo = this.line;
-          if (this.fd.kind === 'text') {
+          if (isTyped(this.fd)) {
             if (lineNo > view.state.doc.lines) return;
             const ln = view.state.doc.line(lineNo);
             const fl = L.fieldLine(ln.text);
@@ -939,7 +1015,7 @@ class Bullets {
           if (touched(row.from, row.to)) continue;
           out.push({ from: row.from + fl.nameAt, to: row.from + fl.valueAt, d: Decoration.replace({ widget: new Label(fl.name, row.from + fl.valueAt) }) });
           // A filled text field has nothing to click: no button, so the keyboard does not stop on an empty one.
-          if (fd && (!fl.value || fd.kind !== 'text')) out.push({ from: row.to, to: row.to, d: Decoration.widget({ widget: new Caret(fd, n + fl.line, !fl.value), side: 1 }) });
+          if (fd && (!fl.value || !isTyped(fd))) out.push({ from: row.to, to: row.to, d: Decoration.widget({ widget: new Caret(fd, n + fl.line, !fl.value), side: 1 }) });
           else if (!fl.value) out.push({ from: row.to, to: row.to, d: Decoration.widget({ widget: new Caret({ name: fl.name, kind: 'text' }, n + fl.line, true), side: 1 }) });
         }
       }
@@ -1476,87 +1552,389 @@ class TextModal extends Modal {
   onClose() { this.contentEl.empty(); if (!this.ok && this.cancel) this.cancel(); }
 }
 
-/* ---- the live list block (criterion 5) ----------------------------------------------------------------------- */
+/* ---- the live list block (criterion 5), grown into a table (bullet-table job, approved mockup-bullet-table.html) ---- */
+// "Insert table" (criterion 1): a title and a type; a new type's name opens the usual type box first.
+class TableModal extends Modal {
+  /** @param {Bullets} b @param {(title: string, type: BtType) => unknown} done */
+  constructor(b, done) { super(b.app); this.b = b; this.done = done; }
+  onOpen() {
+    this.setTitle('Insert table');
+    const el = this.contentEl;
+    el.addClass('lw-bt-form');
+    const types = this.b.types();
+    let title = ''; let pick = types.length ? types[0].name : ''; let name = '';
+    new Setting(el).setName('Title').addText((x) => x.setPlaceholder('Content plan').onChange((v) => { title = v.trim(); }));
+    new Setting(el).setName('Rows are bullets of type').addDropdown((d) => {
+      for (const t of types) d.addOption(t.name, `#${t.name}`);
+      d.addOption('', 'New type…').setValue(pick).onChange((v) => { pick = v; fresh.settingEl.toggle(!v); });
+    });
+    const fresh = new Setting(el).setName("New type's name").addText((x) => x.setPlaceholder('Post').onChange((v) => { name = v; }));
+    fresh.settingEl.toggle(!pick);
+    const msg = el.createDiv({ cls: 'lw-bt-warn' });
+    const go = () => {
+      const wanted = pick || L.tagName(name);
+      if (!wanted) { msg.setText('The name can hold letters, numbers, - and _ only.'); return; }
+      const type = L.typeFor(types, wanted);
+      if (type === L.TASK) { msg.setText('Tasks have their own lists. Pick another name.'); return; }
+      this.close();
+      if (type) this.done(title, type);
+      else new TypeModal(this.b, { name: wanted, onDone: (t, other) => this.done(title, other || t) }).open();
+    };
+    formButtons(this, 'Insert', go);
+  }
+  onClose() { this.contentEl.empty(); }
+}
+// "Add a column" (criterion 4): a new field of the type.
+class ColumnModal extends Modal {
+  /** @param {Bullets} b @param {BtType} type @param {() => unknown} done */
+  constructor(b, type, done) { super(b.app); this.b = b; this.type = type; this.done = done; }
+  onOpen() {
+    this.setTitle('Add a column');
+    const el = this.contentEl;
+    el.addClass('lw-bt-form');
+    /** @type {BtField} */
+    const f = { name: '', kind: 'text' };
+    new Setting(el).setName('Name').addText((x) => x.setPlaceholder('Clicks').onChange((v) => { f.name = v.trim(); }));
+    const kinds = new Setting(el).setName('Kind').controlEl.createDiv({ cls: 'lw-bt-kinds' });
+    const options = new Setting(el).setName('Choices').addText((x) => x.setPlaceholder('Options, comma between').onChange((v) => { f.options = v.split(',').map((o) => o.trim()).filter(Boolean); }));
+    options.settingEl.hide();
+    for (const k of L.KINDS) {
+      const b = kinds.createEl('button', { attr: { 'aria-pressed': String(k === f.kind) } });
+      setIcon(b.createSpan({ cls: 'lw-bt-kind' }), KIND_ICONS[k]);
+      b.appendText(k === 'link' ? 'Link' : L.KIND_NAMES[k]);
+      b.addEventListener('click', () => {
+        f.kind = k;
+        for (const x of Array.from(kinds.children)) x.setAttribute('aria-pressed', String(x === b));
+        options.settingEl.toggle(k === 'choice');
+      });
+    }
+    const msg = el.createDiv({ cls: 'lw-bt-warn' });
+    formButtons(this, 'Add column', () => {
+      const now = this.b.types().find((t) => t.name === this.type.name);
+      if (!now) { msg.setText(`There is no type called ${this.type.name} any more.`); return; }
+      if (!f.name || /:/.test(f.name)) { msg.setText(f.name ? 'The name cannot hold a colon.' : 'Give the column a name.'); return; }
+      if (now.fields.some((x) => L.propKey(x.name) === L.propKey(f.name))) { msg.setText(`${now.name} already has ${f.name}.`); return; }
+      if (f.kind === 'choice' && !(f.options || []).length) { msg.setText('Write the options to choose from.'); return; }
+      this.close();
+      this.b.saveTypes(this.b.types().map((t) => (t === now ? { ...t, fields: [...t.fields, f] } : t))).then(this.done).catch((e) => failed('add a column', e));
+    });
+  }
+  onClose() { this.contentEl.empty(); }
+}
+// Cancel on the left, the action on the right; Enter in a text box is the action.
+/** @param {Modal} modal @param {string} label @param {() => void} go */
+function formButtons(modal, label, go) {
+  new Setting(modal.contentEl).setClass('lw-bt-form-buttons')
+    .addButton((b) => b.setButtonText('Cancel').onClick(() => modal.close()))
+    .addButton((b) => b.setButtonText(label).setCta().onClick(go));
+  modal.contentEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.target instanceof modal.contentEl.win.HTMLInputElement) { e.preventDefault(); go(); } });
+}
+
+/** @typedef {{ text: string, raw: string, note: string, path: string, line: number, dest: TFile | null, fields: Record<string, string> }} TableRow */
 class LiveList extends MarkdownRenderChild {
-  /** @param {Bullets} b @param {string} src @param {HTMLElement} el @param {string} sourcePath */
-  constructor(b, src, el, sourcePath) {
+  /** @param {Bullets} b @param {string} src @param {HTMLElement} el @param {import('obsidian').MarkdownPostProcessorContext} ctx */
+  constructor(b, src, el, ctx) {
     super(el);
-    this.b = b; this.src = src; this.sourcePath = sourcePath;
+    this.b = b; this.src = src; this.ctx = ctx; this.sourcePath = ctx.sourcePath;
     /** @type {Set<string>} */
     this.paths = new Set();
     /** @type {number | null} */
     this.timer = null;
+    this.quick = false;
     this.run = 0;
+    // A cell being typed in holds every redraw back (criterion 12); the redraw comes when it is done.
+    this.editing = false;
+    // A press that has not become a click yet: a redraw now would take the pressed cell away.
+    this.pressed = 0;
+    // The cell to put the keyboard back on after a redraw, and the row whose Title opens for typing (a new one).
+    this.focusOn = '';
+    this.openOn = '';
+    // The note a property was just written to: its redraw does not wait.
+    this.wrote = '';
+    /** The editor the table last changed, for Cmd+Z in the table. @type {import('obsidian').Editor | null} */
+    this.undoIn = null;
   }
-  onload() { this.b.lists.add(this); this.drawSafe(); }
-  drawSafe() { this.draw().catch((e) => { console.error('[LifeWorld] live list', e); this.containerEl.empty(); this.containerEl.createDiv({ cls: 'lw-bt-error', text: 'This list could not be drawn. Details are in the developer console.' }); }); }
+  onload() {
+    this.b.lists.add(this);
+    this.registerDomEvent(this.containerEl, 'pointerdown', () => { this.pressed = Date.now(); });
+    this.registerDomEvent(this.containerEl, 'click', () => { this.pressed = 0; }, { capture: true });
+    this.registerDomEvent(this.containerEl, 'keydown', (e) => {
+      if (this.editing || !this.undoIn || low(e.key) !== 'z' || e.shiftKey || !Keymap.isModifier(e, 'Mod')) return;
+      e.preventDefault(); e.stopPropagation();
+      this.undoIn.undo();
+      this.drawSoon(0);
+    });
+    this.drawSafe();
+  }
+  drawSafe() {
+    if (this.editing) return;
+    if (Date.now() - this.pressed < 400) { this.drawSoon(400); return; }
+    this.draw().catch((e) => { console.error('[LifeWorld] live list', e); this.containerEl.empty(); this.containerEl.createDiv({ cls: 'lw-bt-error', text: 'This list could not be drawn. Details are in the developer console.' }); });
+  }
   onunload() { this.b.lists.delete(this); if (this.timer) window.clearTimeout(this.timer); }
   /** @param {TFile} f */
   noteChanged(f) {
+    if (this.wrote === f.path) { this.wrote = ''; this.drawSoon(0); return; }
     if (this.paths.has(f.path) || f.path === this.sourcePath) { this.drawSoon(); return; }
     const q = L.parseQuery(this.src, this.b.types());
     if ('error' in q) return;
     const tags = ((this.b.app.metadataCache.getFileCache(f) || {}).tags || []).map((t) => low(t.tag.slice(1)));
     if ([q.type.name, ...q.type.aliases].some((n) => tags.includes(low(n))) || (q.type.where === 'folder' && f.path.startsWith(`${q.type.folder}/`))) this.drawSoon();
   }
-  drawSoon() { if (this.timer) window.clearTimeout(this.timer); this.timer = window.setTimeout(() => { this.timer = null; this.drawSafe(); }, 1500); }
+  // Without ms: a note changed, so once the typing rests. That never puts off a redraw already due sooner (a cell just saved).
+  /** @param {number} [ms] */
+  drawSoon(ms) {
+    if (this.timer && this.quick && ms === undefined) return;
+    if (this.timer) window.clearTimeout(this.timer);
+    this.quick = ms !== undefined;
+    this.timer = window.setTimeout(() => { this.timer = null; this.drawSafe(); }, ms ?? 1500);
+  }
+  /** @param {import('./logic').BtQuery} q @returns {Promise<{ rows: TableRow[], paths: Set<string> }>} */
+  async readRows(q) {
+    const app = this.b.app;
+    const mc = app.metadataCache;
+    const names = [q.type.name, ...q.type.aliases].map(low);
+    // This note always: a row just added is not in Obsidian's own list of tags yet.
+    const files = app.vault.getMarkdownFiles().filter((f) => f.path === this.sourcePath
+      || (!q.note && ((mc.getFileCache(f) || {}).tags || []).some((t) => names.includes(low(t.tag.slice(1)))) && (!q.project || this.inProject(f))));
+    // An open note's editor is ahead of its file for a moment after each change.
+    const texts = await Promise.all(files.map((f) => { const ed = this.b.editorOf(f.path); return ed ? ed.getValue() : app.vault.cachedRead(f); }));
+    const paths = new Set(files.map((f) => f.path));
+    /** @type {TableRow[]} */
+    const rows = [];
+    for (const [i, f] of files.entries()) {
+      for (const r of L.bulletsIn(texts[i], q.type)) {
+        const dest = q.type.where === 'folder' ? this.b.ownDest(r.text, q.type, f.path) : null;
+        const fm = /** @type {Fm} */ (dest ? (mc.getFileCache(dest) || {}).frontmatter || {} : {});
+        if (dest) paths.add(dest.path);
+        const fields = Object.fromEntries(q.type.fields.map((fd) => {
+          const v = q.type.where === 'folder' ? L.prop(fm, fd.name) : L.own(r.fields, low(fd.name)) ? r.fields[low(fd.name)] : '';
+          return [low(fd.name), v == null ? '' : Array.isArray(v) ? L.propLinks(v).join(', ') : String(v)];
+        }));
+        rows.push({ text: r.text, raw: r.raw, note: f.basename, path: f.path, line: r.line, dest, fields });
+      }
+    }
+    return { rows, paths };
+  }
   async draw() {
     const run = ++this.run;
-    const app = this.b.app;
     const q = L.parseQuery(this.src, this.b.types());
     const el = this.containerEl;
     if (!this.b.on()) { el.empty(); el.createDiv({ cls: 'lw-bt-error', text: 'Typed bullets are off. Turn them on in LifeWorld settings to see this list.' }); return; }
     if ('error' in q) { el.empty(); el.createDiv({ cls: 'lw-bt-error', text: q.error }); return; }
-    const mc = app.metadataCache;
-    const names = [q.type.name, ...q.type.aliases].map(low);
-    /** @type {{ text: string, note: string, path: string, line: number, fields: Record<string, string> }[]} */
-    let rows = [];
-    const files = app.vault.getMarkdownFiles().filter((f) => ((mc.getFileCache(f) || {}).tags || []).some((t) => names.includes(low(t.tag.slice(1)))) && (!q.project || this.inProject(f)));
-    const texts = await Promise.all(files.map((f) => app.vault.cachedRead(f)));
-    /** @type {Set<string>} */
-    const paths = new Set(files.map((f) => f.path));
-    for (const [i, f] of files.entries()) {
-      const text = texts[i];
-      for (const r of L.bulletsIn(text, q.type)) {
-        let fields = r.fields;
-        let shown = r.text;
-        if (q.type.where === 'folder') {
-          const dest = this.b.ownDest(r.text, q.type, f.path);
-          const fm = /** @type {Fm} */ (dest ? (mc.getFileCache(dest) || {}).frontmatter || {} : {});
-          fields = Object.fromEntries(q.type.fields.map((fd) => { const v = L.prop(fm, fd.name); return [low(fd.name), v == null ? '' : Array.isArray(v) ? v.join(', ') : String(v)]; }));
-          if (dest) paths.add(dest.path);
-        }
-        shown = L.plain(shown);
-        rows.push({ text: shown, note: f.basename, path: f.path, line: r.line, fields });
-      }
-    }
-    if (run !== this.run) return; // a newer draw started meanwhile
-    this.paths = paths;
-    rows = L.sortRows(rows.filter((r) => L.rowMatches(r, q.where)), q.sort);
+    const read = await this.readRows(q);
+    // A newer draw started meanwhile, or a cell was opened.
+    if (run !== this.run || this.editing) return;
+    this.paths = read.paths;
+    const kind = q.sort ? q.type.fields.find((f) => low(f.name) === low(q.sort?.field))?.kind : undefined;
+    // A row just added stays in sight while its words are typed, whatever the where lines say.
+    const rows = L.sortRows(read.rows.filter((r) => L.rowMatches(r, q.where) || cellKey(r, 0) === this.openOn), q.sort,
+      (v) => (kind === 'number' ? L.parseNumber(v) : kind === 'date' ? this.b.dayOfValue(v) : null) ?? L.plain(v));
+    const scrolled = el.querySelector('.lw-bt-scroll')?.scrollLeft || 0;
+    const had = el.doc.activeElement;
+    if (!this.focusOn && had && el.contains(had)) this.focusOn = had.getAttribute('data-cell') || '';
     el.empty();
     const box = el.createDiv({ cls: 'lw-bt-list' });
-    const head = box.createDiv({ cls: 'lw-bt-list-head' });
-    const pill = head.createSpan({ cls: 'lw-bt-tag', text: q.type.name });
-    pill.style.setProperty('--lw-bt-c', colorOf(q.type));
-    const bits = [...q.where.map((w) => `${w.field} is ${w.not ? 'not ' : ''}${w.value}`), ...(q.project ? ['this project'] : [])];
-    if (bits.length) head.createSpan({ cls: 'lw-bt-hint', text: bits.join(' · ') });
-    head.createSpan({ cls: 'lw-bt-count', text: `${rows.length} bullet${rows.length === 1 ? '' : 's'}` });
-    if (!rows.length) { box.createDiv({ cls: 'lw-bt-hint lw-bt-none', text: 'No bullets match yet.' }); return; }
+    this.drawHead(box, q, rows.length);
     const wrap = box.createDiv({ cls: 'lw-bt-scroll' });
-    const table = wrap.createEl('table');
+    this.drawTable(wrap.createEl('table', { cls: 'lw-bt-table' }), q, rows);
+    wrap.scrollLeft = scrolled;
+    const find = (/** @type {string} */ key) => /** @type {HTMLElement | undefined} */ (key ? Array.from(box.querySelectorAll('[data-cell]')).find((x) => x.getAttribute('data-cell') === key) : undefined);
+    const open = find(this.openOn);
+    if (open) { open.scrollIntoView({ block: 'nearest' }); open.click(); } else find(this.focusOn)?.focus({ preventScroll: true });
+    this.focusOn = ''; this.openOn = '';
+  }
+  // The title, its type, the row count, + and ··· (criterion 2). No title set: the type's name stands there.
+  /** @param {HTMLElement} box @param {import('./logic').BtQuery} q @param {number} count */
+  drawHead(box, q, count) {
+    const head = box.createDiv({ cls: 'lw-bt-list-head' });
+    const title = head.createDiv({ cls: 'lw-bt-title', text: q.title || q.type.name, attr: { 'data-cell': 'title', role: 'button', 'aria-label': 'Rename table' } });
+    const rename = () => this.type(title, q.title, 'Table title', (v) => this.setSource('title', v));
+    press(title, rename);
+    head.createSpan({ cls: 'lw-bt-tag', text: `#${q.type.name}` }).style.setProperty('--lw-bt-c', colorOf(q.type));
+    head.createSpan({ cls: 'lw-bt-hint', text: [`${count} row${count === 1 ? '' : 's'}`, ...q.where.map((w) => `${w.field} is ${w.not ? 'not ' : ''}${w.value}`), ...(q.project ? ['this project'] : []), ...(q.note ? ['only this note'] : [])].join(' · ') });
+    /** @param {string} icon @param {string} label @param {(e: MouseEvent | KeyboardEvent) => unknown} fn */
+    const button = (icon, label, fn) => { const b = head.createDiv({ cls: 'clickable-icon', attr: { role: 'button', 'aria-label': label, 'data-cell': icon } }); setIcon(b, icon); press(b, fn); };
+    button('plus', 'Add a row', () => this.addRow(q));
+    button('more-horizontal', 'Table options', (e) => {
+      const m = new Menu();
+      m.addItem((it) => it.setTitle('Rename table').setIcon('pencil').onClick(rename));
+      m.addItem((it) => it.setTitle('Only this note').setIcon('file-text').setChecked(q.note).onClick(() => { this.setSource('note', q.note ? '' : 'this one').catch((err) => failed('only this note', err)); }));
+      m.addSeparator();
+      m.addItem((it) => it.setTitle(`Edit the #${q.type.name} type…`).setIcon('settings-2').onClick(() => new TypeModal(this.b, { edit: q.type, onDone: () => this.drawSoon(0) }).open()));
+      m.showAtMouseEvent(menuEvent(e, head));
+    });
+  }
+  /** @param {HTMLElement} table @param {import('./logic').BtQuery} q @param {TableRow[]} rows */
+  drawTable(table, q, rows) {
+    const fields = q.type.fields;
     const hr = table.createEl('thead').createEl('tr');
-    for (const h of ['Bullet', ...q.type.fields.map((f) => f.name), 'Note']) hr.createEl('th', { text: h });
+    /** @param {string} name @param {string} by @param {BtField['kind']} kind */
+    const header = (name, by, kind) => {
+      const on = q.sort && low(q.sort.field) === low(by) ? q.sort : null;
+      const th = hr.createEl('th', { cls: kind === 'number' ? 'is-number' : '', attr: { 'data-cell': `sort:${by}`, 'aria-sort': on ? (on.desc ? 'descending' : 'ascending') : 'none' } });
+      const s = th.createSpan({ cls: 'lw-bt-th' });
+      setIcon(s.createSpan({ cls: 'lw-bt-kind' }), KIND_ICONS[kind]);
+      s.appendText(name);
+      if (on) setIcon(s.createSpan({ cls: 'lw-bt-kind' }), on.desc ? 'arrow-up' : 'arrow-down');
+      press(th, () => { const n = L.nextSort(q.sort, by); return this.setSource('sort', n ? `${n.field}${n.desc ? ' desc' : ''}` : ''); });
+    };
+    header('Title', 'Bullet', 'text');
+    for (const f of fields) header(f.name, f.name, f.kind);
+    const add = hr.createEl('th', { cls: 'is-add', attr: { 'data-cell': 'add', 'aria-label': 'Add a column' } });
+    const plus = add.createSpan({ cls: 'lw-bt-th' });
+    setIcon(plus.createSpan({ cls: 'lw-bt-kind' }), 'plus');
+    plus.appendText('Add');
+    press(add, () => new ColumnModal(this.b, q.type, () => this.drawSoon(0)).open());
+
     const body = table.createEl('tbody');
     for (const r of rows) {
-      const tr = body.createEl('tr', { cls: 'lw-bt-list-row' });
-      tr.createEl('td', { text: r.text });
-      for (const fd of q.type.fields) { const v = L.plain(r.fields[low(fd.name)] || ''); tr.createEl('td', { cls: v ? '' : 'is-empty', text: v || 'Empty' }); }
-      tr.createEl('td', { cls: 'lw-bt-note', text: r.note });
-      tr.addEventListener('click', (e) => {
-        const f = app.vault.getAbstractFileByPath(r.path);
-        if (f instanceof TFile) app.workspace.getLeaf(Keymap.isModEvent(e)).openFile(f, { eState: { line: r.line } }).catch((err) => console.error('[LifeWorld] open bullet', err));
-      });
+      const tr = body.createEl('tr', { cls: 'lw-bt-list-row', attr: { title: `${r.note}. ${Platform.isMacOS ? 'Cmd' : 'Ctrl'}+click to open` } });
+      // Cmd+click anywhere on the row opens the bullet (criterion 11), ahead of the cell's own click.
+      tr.addEventListener('click', (e) => { if (Keymap.isModEvent(e)) { e.preventDefault(); e.stopPropagation(); this.openRow(r); } }, { capture: true });
+      const words = L.plain(r.text);
+      const td = tr.createEl('td', { cls: `lw-bt-first ${words ? 'is-words' : 'is-empty'}`, text: words || 'Empty', attr: { 'data-cell': cellKey(r, 0) } });
+      press(td, () => this.type(td, r.text, 'Title', (v) => this.saveTitle(r, q.type, v)));
+      fields.forEach((fd, i) => this.drawCell(tr, r, q.type, fd, i));
+      tr.createEl('td');
     }
+    const fresh = body.createEl('tr', { cls: 'lw-bt-new' }).createEl('td', { attr: { colspan: String(fields.length + 2), 'data-cell': 'new', 'aria-label': 'Add a row' } });
+    const s = fresh.createSpan({ cls: 'lw-bt-th' });
+    setIcon(s.createSpan({ cls: 'lw-bt-kind' }), 'plus');
+    s.appendText('New');
+    press(fresh, () => this.addRow(q));
+    // Sum and Average of the rows shown (criterion 8).
+    if (!fields.some((f) => f.kind === 'number')) return;
+    const tot = table.createEl('tfoot').createEl('tr');
+    tot.createEl('td');
+    for (const f of fields) {
+      const td = tot.createEl('td', { cls: f.kind === 'number' ? 'is-number' : '' });
+      if (f.kind !== 'number') continue;
+      const t = L.totals(rows.map((r) => r.fields[low(f.name)]));
+      td.appendText('Sum '); td.createEl('strong', { text: t.sum });
+      td.appendText(' · Average '); td.createEl('strong', { text: t.average });
+    }
+    tot.createEl('td');
+  }
+  /** @param {HTMLElement} tr @param {TableRow} r @param {BtType} type @param {BtField} fd @param {number} i */
+  drawCell(tr, r, type, fd, i) {
+    const v = r.fields[low(fd.name)];
+    const n = fd.kind === 'number' ? L.parseNumber(v) : null;
+    const day = fd.kind === 'date' ? this.b.dayOfValue(v) : null;
+    const td = tr.createEl('td', { attr: { 'data-cell': cellKey(r, i + 1) } });
+    td.toggleClass('is-number', fd.kind === 'number');
+    if (!v.trim()) { td.addClass('is-empty'); td.setText('Empty'); }
+    else if (n !== null) td.setText(L.formatNumber(n));
+    else if (day) this.b.fillDateChip(td.createSpan(), day, true);
+    else if (fd.kind === 'choice') {
+      const at = (fd.options || []).findIndex((o) => low(o) === low(v));
+      td.createSpan({ cls: 'lw-bt-pill', text: L.plain(v) }).style.setProperty('--lw-bt-c', PILLS[Math.max(0, at) % PILLS.length]);
+    } else {
+      td.createSpan({ cls: fd.kind === 'link' ? 'lw-bt-tlink' : '', text: L.plain(v) });
+      td.toggleClass('is-words', fd.kind === 'text');
+      if (fd.kind === 'number') { td.addClass('is-bad'); td.setAttr('aria-label', `${L.plain(v)}: not a number, left out of the totals`); }
+    }
+    press(td, (e) => {
+      if (type.where === 'folder' && !r.dest) { new Notice(`${type.name} fields live in its own note. Write this row's Title first.`); return; }
+      const save = (/** @type {string | null} */ val) => { this.saveField(r, type, fd, val).then((ok) => this.saved(ok, cellKey(r, i + 1))).catch((err) => failed('table cell', err)); };
+      if (isTyped(fd)) this.type(td, v, fd.name, (val) => this.saveField(r, type, fd, val));
+      // A property keeps Obsidian's own date form; a field line links the day's note, as the @ menu's dates do.
+      else if (fd.kind === 'date') new DatePickModal(this.b.app, day || dayOf(new Date()), (d) => save(type.where === 'folder' ? d : this.b.dayLink(d)), v.trim() ? () => save(null) : undefined).open();
+      else this.b.pickValue(menuEvent(e, td), fd, save);
+    });
+  }
+  // A text box in place of the cell (criterion 6): Enter or a click elsewhere saves, Esc cancels.
+  /** @param {HTMLElement} cell @param {string} value @param {string} label @param {(v: string) => Promise<boolean>} save */
+  type(cell, value, label, save) {
+    if (this.editing) return;
+    this.editing = true;
+    const key = cell.getAttribute('data-cell') || '';
+    cell.empty();
+    cell.removeClass('is-empty', 'is-bad');
+    cell.addClass('is-editing');
+    // Named by its placeholder: Obsidian would show an aria-label as a tooltip over the row below.
+    const input = cell.createEl('input', { type: 'text', value, placeholder: label });
+    let done = false;
+    /** @param {boolean} keep @param {boolean} stay the keyboard stays on this cell */
+    const finish = (keep, stay) => {
+      if (done) return;
+      done = true;
+      const v = input.value.trim();
+      this.editing = false;
+      if (!keep || v === value.trim()) { if (stay) this.focusOn = key; this.drawSoon(0); return; }
+      cell.setText(v);
+      save(v).then((ok) => this.saved(ok, stay ? key : '')).catch((e) => { failed('table cell', e); this.drawSoon(0); });
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+      e.preventDefault();
+      finish(e.key === 'Enter', true);
+    });
+    // Clicks in the box are for the box, not for the cell or the row.
+    input.addEventListener('click', (e) => e.stopPropagation());
+    input.addEventListener('blur', () => finish(true, false));
+    input.focus();
+    input.select();
+  }
+  /** @param {boolean} ok @param {string} key */
+  saved(ok, key) {
+    if (!ok) new Notice('Not saved: this row changed in its note meanwhile.');
+    if (key) this.focusOn = key;
+    // A property is drawn once Obsidian has read it (noteChanged), or the old value would flash.
+    this.drawSoon(ok && this.wrote ? 500 : 0);
+  }
+  /** @param {string} path @param {(lines: string[]) => import('./logic').Change | null} make */
+  edit(path, make) { this.undoIn = this.b.editorOf(path); return this.b.editNote(path, make); }
+  // A field's new value: on the bullet's own field line, or in the property of its note. null clears.
+  /** @param {TableRow} r @param {BtType} type @param {BtField} fd @param {string | null} val */
+  async saveField(r, type, fd, val) {
+    if (type.where === 'folder') {
+      if (!r.dest) return false;
+      this.wrote = r.dest.path;
+      this.undoIn = this.b.editorOf(r.dest.path);
+      await this.b.app.fileManager.processFrontMatter(r.dest, (m) => { if (isTyped(fd)) this.b.writeTyped(m, fd, val || ''); else this.b.writeProp(m, fd, val); });
+      return true;
+    }
+    return this.edit(r.path, (lines) => { const i = L.findRow(lines, r); return i < 0 ? null : L.fieldChange(lines, i, fd.name, (old) => (fd.kind === 'link' ? L.addLink(old, val) : val || '')); });
+  }
+  // The bullet's words. A type with its own notes: words that link none of them name one, as the # menu does.
+  /** @param {TableRow} r @param {BtType} type @param {string} v */
+  async saveTitle(r, type, v) {
+    let words = v;
+    if (type.where === 'folder' && v && !this.b.ownDest(v, type, r.path)) {
+      const name = cleanName(L.plain(v));
+      const own = name ? await this.b.ownNote(type, name) : null;
+      if (!own) return true; // cancelled, or ownNote said why
+      words = `[[${this.b.app.metadataCache.fileToLinktext(own.f, r.path, true)}${low(own.f.basename) === low(name) ? '' : `|${name}`}]]`;
+      if (own.made) new Notice(`Made ${own.f.basename} in ${own.folder}.`);
+    }
+    return this.edit(r.path, (lines) => { const i = L.findRow(lines, r); return i < 0 ? null : L.titleChange(lines, i, words); });
+  }
+  // "- #Type" at the end of this note, then its Title opens for typing (criterion 5).
+  /** @param {import('./logic').BtQuery} q */
+  async addRow(q) {
+    const ok = await this.edit(this.sourcePath, (lines) => {
+      const row = L.rowChange(lines, q.type, L.whereValues(q.where));
+      this.openOn = cellKey({ path: this.sourcePath, line: row.line }, 0);
+      return row.change;
+    });
+    if (ok) this.drawSoon(0); else new Notice('A row could not be added to this note.');
+  }
+  // One line of the block's own text; Obsidian then draws the block again.
+  /** @param {string} key @param {string} val */
+  async setSource(key, val) {
+    const info = this.ctx.getSectionInfo(this.containerEl);
+    const next = L.setQueryLine(this.src, key, val);
+    const ok = await this.edit(this.sourcePath, (lines) => L.blockChange(lines, this.src, info ? info.lineStart : -1, next));
+    if (!ok) new Notice("The table's own lines were not found in this note, so nothing was changed.");
+    return true;
+  }
+  // In this tab when the row is in this note, else in a new one, so the table stays open.
+  /** @param {TableRow} r */
+  openRow(r) {
+    const f = this.b.app.vault.getAbstractFileByPath(r.path);
+    if (f instanceof TFile) this.b.app.workspace.getLeaf(r.path === this.sourcePath ? false : 'tab').openFile(f, { eState: { line: r.line } }).catch((e) => failed('open bullet', e));
   }
   // "project: this one": the note is this one, or names it in its project / projects property.
   /** @param {TFile} f */
@@ -1565,6 +1943,26 @@ class LiveList extends MarkdownRenderChild {
     const pj = this.b.projects();
     return !!pj && typeof pj.textTaskProjectFacts === 'function' && pj.textTaskProjectFacts(f).facts.fmPaths.includes(this.sourcePath);
   }
+}
+// A choice's color by its place in the list; the first is grey, as in the mockup (Draft, Scheduled, Published).
+const PILLS = ['var(--color-base-60)', ...['blue', 'green', 'orange', 'purple', 'red', 'cyan', 'pink', 'yellow'].map((c) => `var(--color-${c})`)];
+/** @param {{ path: string, line: number }} r @param {number} col */
+const cellKey = (r, col) => `${r.path}:${r.line}:${col}`;
+// A click, or Enter or Space with the keyboard on it.
+/** @param {HTMLElement} el @param {(e: MouseEvent | KeyboardEvent) => unknown} fn */
+function press(el, fn) {
+  el.setAttr('tabindex', '0');
+  /** @param {MouseEvent | KeyboardEvent} e */
+  const go = (e) => { e.preventDefault(); e.stopPropagation(); Promise.resolve(fn(e)).catch((err) => failed('table', err)); };
+  el.addEventListener('click', go);
+  el.addEventListener('keydown', (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) go(e); });
+}
+// A menu needs a place: the mouse's, or under the cell when the keyboard opened it.
+/** @param {MouseEvent | KeyboardEvent} e @param {HTMLElement} el @returns {MouseEvent} */
+function menuEvent(e, el) {
+  if (e.instanceOf(MouseEvent) && (e.clientX || e.clientY)) return e;
+  const b = el.getBoundingClientRect();
+  return new MouseEvent('click', { clientX: b.left, clientY: b.bottom, view: el.win });
 }
 
 /** @typedef {typeof import('@codemirror/state') & typeof import('@codemirror/view')} CM */

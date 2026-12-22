@@ -7,13 +7,13 @@
 import { addDays, daysBetween, weekdayOf, partsOf } from '../core/dates';
 import { parseDayWord } from '../core/quickadd';
 
-/** @typedef {{ name: string, kind: 'text' | 'date' | 'choice' | 'link', options?: string[], default?: string, to?: string }} BtField */
+/** @typedef {{ name: string, kind: 'text' | 'date' | 'number' | 'choice' | 'link', options?: string[], default?: string, to?: string }} BtField */
 /** @typedef {{ name: string, color: string, aliases: string[], fields: BtField[], where: 'note' | 'folder', folder?: string, props?: Record<string, string> }} BtType */
 
 // The theme's own colors (Obsidian's --color-* variables), so both the light and dark theme fit.
 const COLORS = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink'];
-const KINDS = /** @type {const} */ (['text', 'date', 'choice', 'link']);
-const KIND_NAMES = { text: 'Text', date: 'Date', choice: 'Choice', link: 'Link to a note' };
+const KINDS = /** @type {const} */ (['text', 'date', 'number', 'choice', 'link']);
+const KIND_NAMES = { text: 'Text', date: 'Date', number: 'Number', choice: 'Choice', link: 'Link to a note' };
 // Built in: makes a real task note (criterion 2). Never saved, never removed.
 const TASK = 'task';
 
@@ -368,13 +368,16 @@ function foldable(lines, i) {
   });
 }
 
+// How deep a line is indented, a tab as 4.
+/** @param {string} s */
+const depthOf = (s) => /^\s*/.exec(s)[0].replace(/\t/g, '    ').length;
+
 // Where a bullet's block (its line and the lines indented under it) ends, and the blank lines to add after it so
 // words typed below do not join its last line: at the note's end, or right before a plain paragraph. move: the
 // cursor goes to the line after the blank one.
 /** @param {string[]} lines @param {number} i */
 function gapAfter(lines, i) {
   const head = listLine(lines[i]);
-  const depthOf = (/** @type {string} */ s) => { const l = listLine(s); return l ? l.depth : /^\s*/.exec(s)[0].replace(/\t/g, '    ').length; };
   let end = i;
   if (head) while (end + 1 < lines.length && lines[end + 1].trim() && depthOf(lines[end + 1]) > head.depth) end++;
   const rest = lines.slice(end + 1);
@@ -407,7 +410,7 @@ function fenceAfter(fence, line) {
   return f[1][0] === fence[0] && f[1].length >= fence.length && !line.trim().slice(f[1].length).trim() ? '' : fence;
 }
 
-// Every bullet of one type in a note's text: [{ line, text, fields: { name -> value } }]. Code blocks skipped.
+// Every bullet of one type in a note's text: [{ line, raw, text, fields: { name -> value } }]. Code blocks skipped.
 /** @param {string} text @param {BtType} type */
 function bulletsIn(text, type) {
   const lines = text.split('\n');
@@ -424,7 +427,7 @@ function bulletsIn(text, type) {
     /** @type {Record<string, string>} */
     const fields = {};
     for (const fl of fieldsUnder(lines, i)) if (!own(fields, low(fl.name))) fields[low(fl.name)] = fl.value;
-    out.push({ line: i, text: t.text, fields });
+    out.push({ line: i, raw: lines[i], text: t.text, fields });
   }
   return out;
 }
@@ -436,22 +439,24 @@ const propKey = (name) => low(name).replace(/\s+/g, '_');
 /* ---- live list (criterion 5) --------------------------------------------------------------------------- */
 
 /** @typedef {{ field: string, not: boolean, value: string }} BtWhere */
-/** @typedef {{ type: BtType, where: BtWhere[], project: boolean, sort: { field: string, desc: boolean } | null }} BtQuery */
+/** @typedef {{ field: string, desc: boolean }} BtSort */
+/** @typedef {{ type: BtType, where: BtWhere[], project: boolean, note: boolean, title: string, sort: BtSort | null }} BtQuery */
 
 // The block's lines -> the query, or { error } in plain words.
 /** @param {string} src @param {BtType[]} types @returns {BtQuery | { error: string }} */
 function parseQuery(src, types) {
   const names = () => { const n = [TASK, ...types.map((t) => t.name)]; return n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}` : n[0]; };
   /** @type {Partial<BtQuery> & { where: BtWhere[] }} */
-  const q = { where: [], project: false, sort: null };
+  const q = { where: [], project: false, note: false, title: '', sort: null };
   let typeName = '';
   for (const raw of src.split('\n')) {
     const line = raw.trim();
     if (!line || line.startsWith('//')) continue;
     const m = /^([a-z]+)\s*:\s*(.*)$/i.exec(line);
-    if (!m) return { error: `This line is not understood: "${line}". Each line starts with type:, where:, project: or sort:.` };
+    if (!m) return { error: `This line is not understood: "${line}". Each line starts with type:, title:, where:, project:, note: or sort:.` };
     const key = low(m[1]); const val = m[2].trim();
     if (key === 'type') typeName = val.replace(/^#/, '');
+    else if (key === 'title') q.title = val;
     else if (key === 'where') {
       const w = /^(.+?)\s+is\s+(not\s+)?(.*)$/i.exec(val);
       if (!w) return { error: `"where: ${val}" is not understood. Write it like "where: Final is not yet" or "where: Email is not empty".` };
@@ -459,10 +464,13 @@ function parseQuery(src, types) {
     } else if (key === 'project') {
       if (!/^(this( one| project)?|yes)$/i.test(val)) return { error: `"project: ${val}" is not understood. Write "project: this one" for bullets in this project's notes.` };
       q.project = true;
+    } else if (key === 'note') {
+      if (!/^(this( one| note)?|yes)$/i.test(val)) return { error: `"note: ${val}" is not understood. Write "note: this one" for the bullets in this note only.` };
+      q.note = true;
     } else if (key === 'sort') {
       const s = /^(.*?)(\s+(desc|descending|z to a|newest first))?$/i.exec(val);
       q.sort = val ? { field: /** @type {RegExpExecArray} */ (s)[1].trim(), desc: !!(/** @type {RegExpExecArray} */ (s)[2]) } : null;
-    } else return { error: `"${m[1]}:" is not something the list knows. Use type:, where:, project: or sort:.` };
+    } else return { error: `"${m[1]}:" is not something the list knows. Use type:, title:, where:, project:, note: or sort:.` };
   }
   if (!typeName) return { error: `Say which type to list, for example "type: Decision". Your types are ${names()}.` };
   if (low(typeName) === TASK) return { error: 'Tasks have their own lists in Today, the Planner and Projects. Pick another type here.' };
@@ -476,8 +484,12 @@ function parseQuery(src, types) {
     if (w.not && f && (f.options || []).some((o) => low(o) === low(`not ${w.value}`))) { w.not = false; w.value = `not ${w.value}`; }
   }
   if (q.sort && q.sort.field && !fieldNames.includes(low(q.sort.field))) return { error: `Can't sort by ${q.sort.field}: ${type.name} has no field by that name.` };
-  return { type, where: q.where, project: !!q.project, sort: q.sort && q.sort.field ? q.sort : null };
+  return { type, where: q.where, project: !!q.project, note: !!q.note, title: q.title || '', sort: q.sort && q.sort.field ? q.sort : null };
 }
+
+// A row's value by name; a field the type really has wins over the built-in "bullet" and "note".
+/** @param {{ text: string, note: string, fields: Record<string, string> }} row @param {string} k */
+const rowValue = (row, k) => (own(row.fields, k) ? row.fields[k] : k === 'bullet' ? row.text : k === 'note' ? row.note : '');
 
 // A row passes every where line. "is empty" / "is not empty" test for a value at all; otherwise the
 // value is compared as text, any case, links shown as their name.
@@ -485,7 +497,7 @@ function parseQuery(src, types) {
 function rowMatches(row, where) {
   return where.every((w) => {
     const k = low(w.field);
-    const v = low(plain(k === 'bullet' ? row.text : k === 'note' ? row.note : row.fields[k] || ''));
+    const v = low(plain(rowValue(row, k)));
     const hit = low(w.value) === 'empty' ? v === '' : v === low(plain(w.value));
     return w.not ? !hit : hit;
   });
@@ -497,15 +509,121 @@ function plain(v) {
   return String(v || '').replace(/\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_, /** @type {string} */ p, /** @type {string | undefined} */ a) => a || String(p.split('/').pop()));
 }
 
-/** @template {{ text: string, note: string, fields: Record<string, string> }} R @param {R[]} rows @param {{ field: string, desc: boolean } | null} sort */
-function sortRows(rows, sort) {
+// key: a value as it sorts (a number column gives numbers, a date column days). Numbers first, then text, empty values last either way.
+/** @template {{ text: string, note: string, fields: Record<string, string> }} R @param {R[]} rows @param {BtSort | null} sort @param {(v: string) => string | number} [key] */
+function sortRows(rows, sort, key = plain) {
   if (!sort) return rows;
   const k = low(sort.field);
-  /** @param {R} r */
-  const val = (r) => plain(k === 'bullet' ? r.text : k === 'note' ? r.note : r.fields[k] || '');
-  // Empty values last either way.
-  return rows.slice().sort((a, b) => { const x = val(a); const y = val(b); if (!x || !y) return (!x ? 1 : 0) - (!y ? 1 : 0); const c = x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }); return sort.desc ? -c : c; });
+  const rank = (/** @type {string | number} */ x) => (typeof x === 'number' ? 0 : x ? 1 : 2);
+  return rows.map((r) => ({ r, v: key(rowValue(r, k)) })).sort((a, b) => {
+    if (rank(a.v) !== rank(b.v)) return rank(a.v) - rank(b.v);
+    const c = typeof a.v === 'number' && typeof b.v === 'number' ? a.v - b.v : String(a.v).localeCompare(String(b.v), undefined, { numeric: true, sensitivity: 'base' });
+    return sort.desc ? -c : c;
+  }).map((x) => x.r);
 }
+
+/* ---- the table (bullet-table job, approved mockup-bullet-table.html) --------------------------------------- */
+// A typed number: "1240", "1,240", "-3.5". null: empty, or not a number ("about 500").
+/** @param {unknown} v */
+function parseNumber(v) {
+  const s = String(v == null ? '' : v).trim();
+  return /\d/.test(s) && /^[-+]?(\d{1,3}(,\d{3})+|\d+)?(\.\d+)?$/.test(s) ? Number(s.replace(/,/g, '')) : null;
+}
+// Always 1,240.5, the form parseNumber reads back.
+/** @param {number} n @param {number} [digits] */
+const formatNumber = (n, digits = 10) => n.toLocaleString('en-US', { maximumFractionDigits: digits });
+// Sum and Average of a column (criterion 8); empty and non-number cells are left out.
+/** @param {string[]} values */
+function totals(values) {
+  const nums = values.map(parseNumber).filter((n) => n !== null);
+  const sum = nums.reduce((a, b) => a + b, 0);
+  return { sum: formatNumber(sum), average: nums.length ? formatNumber(sum / nums.length, 2) : '–' };
+}
+// A click on a column header (criterion 9): sorts by it, then reversed, then not at all.
+/** @param {BtSort | null} sort @param {string} field @returns {BtSort | null} */
+function nextSort(sort, field) {
+  if (!sort || low(sort.field) !== low(field)) return { field, desc: false };
+  return sort.desc ? null : { field, desc: true };
+}
+// The block's text with its `key:` line set to val, or taken out when val is ''. A new title goes on top, others last.
+/** @param {string} src @param {string} key @param {string} val */
+function setQueryLine(src, key, val) {
+  const is = (/** @type {string} */ l) => low(l.split(':')[0]) === key && l.includes(':');
+  const lines = src.trimEnd().split('\n');
+  const at = lines.findIndex(is);
+  const rest = lines.filter((l) => !is(l));
+  if (val) rest.splice(at >= 0 ? at : key === 'title' ? 0 : rest.length, 0, `${key}: ${val}`);
+  return rest.join('\n');
+}
+/** @param {string} title @param {string} type */
+const tableBlock = (title, type) => `\`\`\`lifeworld-bullets\n${title ? `title: ${title}\n` : ''}type: ${type}\n\`\`\``;
+
+// Each change below is one editor change ({ from, to, text }), so it is one Cmd+Z in an open note.
+/** @typedef {{ line: number, ch: number }} Pos */
+/** @typedef {{ from: Pos, to: Pos, text: string }} Change */
+/** @param {string[]} lines @param {Change} c */
+function applyChange(lines, c) {
+  return [...lines.slice(0, c.from.line), lines[c.from.line].slice(0, c.from.ch) + c.text + lines[c.to.line].slice(c.to.ch), ...lines.slice(c.to.line + 1)].join('\n');
+}
+// The block holding `src` gets `next`; with two blocks alike, the one at line `near`. null: not found.
+/** @param {string[]} lines @param {string} src @param {number} near @param {string} next @returns {Change | null} */
+function blockChange(lines, src, near, next) {
+  /** @type {Change | null} */
+  let hit = null;
+  let fence = ''; let start = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const was = fence;
+    fence = fenceAfter(fence, lines[i]);
+    if (!was && fence) start = i;
+    else if (was && !fence && i > start + 1 && /^\s*[`~]{3,}\s*lifeworld-bullets\s*$/.test(lines[start])
+      && lines.slice(start + 1, i).join('\n').trimEnd() === src.trimEnd() && (!hit || start === near)) hit = { from: { line: start + 1, ch: 0 }, to: { line: i - 1, ch: lines[i - 1].length }, text: next };
+  }
+  return hit;
+}
+// A row's line now: where it was, or the only line that reads the same. -1: changed or gone.
+/** @param {string[]} lines @param {{ line: number, raw: string }} row */
+function findRow(lines, row) {
+  if (lines[row.line] === row.raw) return row.line;
+  const at = lines.indexOf(row.raw);
+  return at >= 0 && lines.indexOf(row.raw, at + 1) < 0 ? at : -1;
+}
+// The bullet's words, between its marker and its #Type.
+/** @param {string[]} lines @param {number} i @param {string} words @returns {Change | null} */
+function titleChange(lines, i, words) {
+  const l = listLine(lines[i]); const t = tagAtEnd(lines[i]);
+  return l && t ? { from: { line: i, ch: l.textAt }, to: { line: i, ch: t.at }, text: words ? `${words} ` : '' } : null;
+}
+// A field's value on its own line under the bullet; a field with no line yet gets one after the others.
+/** @param {string[]} lines @param {number} i @param {string} name @param {(old: string) => string} to @returns {Change} */
+function fieldChange(lines, i, name, to) {
+  const under = fieldsUnder(lines, i);
+  const f = under.find((x) => low(x.name) === low(name));
+  if (f) {
+    const line = lines[f.line];
+    return { from: { line: f.line, ch: f.valueAt }, to: { line: f.line, ch: line.length }, text: (line[f.valueAt - 1] === ' ' ? '' : ' ') + to(f.value) };
+  }
+  const last = under[under.length - 1];
+  let at = last ? last.line : i;
+  if (last) while (at + 1 < lines.length && lines[at + 1].trim() && depthOf(lines[at + 1]) > last.depth) at++;
+  const head = /** @type {NonNullable<ReturnType<typeof listLine>>} */ (listLine(lines[i]));
+  // The same indent as the lines already under the bullet, or it would not count as one of its fields.
+  const kid = listLine(lines[last ? last.line : i + 1] || '');
+  const pos = { line: at, ch: lines[at].length };
+  return { from: pos, to: pos, text: `\n${kid && kid.depth > head.depth ? kid.indent : childIndent(head.indent)}- ${name}:: ${to('')}` };
+}
+// A new row (criterion 5): "- #Type" and its field lines after the note's last words, blank lines under it as gapAfter leaves.
+/** @param {string[]} lines @param {BtType} type @param {Record<string, string>} values @returns {{ line: number, change: Change }} */
+function rowChange(lines, type, values) {
+  let last = lines.length - 1;
+  while (last > 0 && !lines[last].trim()) last--;
+  const gap = listLine(lines[last]) ? '\n' : '\n\n';
+  const pos = { line: last, ch: lines[last].length };
+  const row = [`- #${type.name}`, ...(type.where === 'note' ? fieldLinesFor(type, '', [], values) : [])].join('\n');
+  return { line: last + gap.length, change: { from: pos, to: pos, text: gap + row + '\n'.repeat(Math.max(0, 3 - (lines.length - last))) } };
+}
+// What a new row starts with, so it passes the table's own "where: Status is Draft" lines.
+/** @param {BtWhere[]} where @returns {Record<string, string>} */
+const whereValues = (where) => Object.fromEntries(where.filter((w) => !w.not && low(w.value) !== 'empty').map((w) => [low(w.field), w.value]));
 
 /* ---- dates in a line (date-shortcut job, approved mockup-date-shortcut.html) ------------------------------ */
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -570,4 +688,4 @@ function initials(name) {
   return (Array.from(w[0])[0] + Array.from(w[w.length - 1])[0]).toUpperCase();
 }
 
-export { COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, initials, MONTHS, dayText, chipText, dateMenu, datesFor };
+export { own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, findRow, titleChange, fieldChange, rowChange, whereValues, initials, MONTHS, dayText, chipText, dateMenu, datesFor };
