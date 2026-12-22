@@ -1749,7 +1749,8 @@ class LiveList extends MarkdownRenderChild {
   drawHead(box, q, count) {
     const head = box.createDiv({ cls: 'lw-bt-list-head' });
     const title = head.createDiv({ cls: 'lw-bt-title', text: q.title || q.type.name, attr: { 'data-cell': 'title', role: 'button', 'aria-label': 'Rename table' } });
-    const rename = () => this.type(title, q.title, 'Table title', (v) => this.setSource('title', v));
+    // Looked up when picked: a redraw while the menu was open replaced the title drawn here.
+    const rename = () => this.type(/** @type {HTMLElement} */ (this.containerEl.querySelector('.lw-bt-title')) || title, q.title, 'Table title', (v) => this.setSource('title', v));
     press(title, rename);
     head.createSpan({ cls: 'lw-bt-tag', text: `#${q.type.name}` }).style.setProperty('--lw-bt-c', colorOf(q.type));
     head.createSpan({ cls: 'lw-bt-hint', text: [`${count} row${count === 1 ? '' : 's'}`, ...q.where.map((w) => `${w.field} is ${w.not ? 'not ' : ''}${w.value}`), ...(q.project ? ['this project'] : []), ...(q.note ? ['only this note'] : [])].join(' · ') });
@@ -1846,7 +1847,7 @@ class LiveList extends MarkdownRenderChild {
   // A text box in place of the cell (criterion 6): Enter or a click elsewhere saves, Esc cancels.
   /** @param {HTMLElement} cell @param {string} value @param {string} label @param {(v: string) => Promise<boolean>} save */
   type(cell, value, label, save) {
-    if (this.editing) return;
+    if (this.editing || !cell.isConnected) return;
     this.editing = true;
     const key = cell.getAttribute('data-cell') || '';
     cell.empty();
