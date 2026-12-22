@@ -552,11 +552,11 @@ function datesFor(typed, today) {
       add(`Next ${name}`, addDays(today, ahead + 7));
     });
   }
-  // Anything else LifeWorld's quick add reads as a day (dec 30, 30 dec, 2026-12-30, 12/30, in 3 days), when its
-  // words are month names or "in 3 days" words: quick add alone reads "Marketing 2" as Mar 2.
-  const words = s.replace(/(\d)(st|nd|rd|th)\b/g, '$1').match(/[a-z]+/g) || [];
-  const dateWords = words.every((w) => ['in', 'day', 'days', 'week', 'weeks', 'next', 'on'].includes(w) || (w.length >= 3 && MONTHS.some((mo) => low(mo).startsWith(w))));
-  const day = out.length || !dateWords ? null : parseDayWord(s, today);
+  // Anything else LifeWorld's quick add reads as a day (dec 30, 30 dec, 2026-12-30, 12/30, in 3 days, this friday),
+  // except a word that only starts like a month: quick add alone reads "Marketing 2" as Mar 2.
+  const words = s.match(/[a-z]+/g) || [];
+  const fakeMonth = words.some((w) => MONTHS.some((mo) => w.length > 3 && w.startsWith(low(mo).slice(0, 3)) && !low(mo).startsWith(w)));
+  const day = out.length || fakeMonth ? null : parseDayWord(s, today);
   if (day) add(dayText(day, today), day);
   return out;
 }

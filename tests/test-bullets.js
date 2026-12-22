@@ -263,5 +263,8 @@ assert.deepStrictEqual(dt('decision 5'), []);
 assert.deepStrictEqual(dt('december 30th'), ['Wed, Dec 30|2026-12-30']);
 assert.deepStrictEqual(dt('in 3 days'), ['Fri, Dec 25|2026-12-25']);
 assert.deepStrictEqual(dt('next week'), ['Mon, Dec 28|2026-12-28']);
+assert.deepStrictEqual(dt('mayor 3'), [], 'review r2: only a word that starts like a month and is not one is refused');
+assert.deepStrictEqual(dt('this friday').map((r) => r.split('|')[1]), ['2026-12-25'], 'review r2: quick add words other than months still work');
+assert.deepStrictEqual(dt('sept 3').map((r) => r.split('|')[1]), ['2027-09-03']);
 assert.deepStrictEqual(['2026-12-22', '2026-12-23', '2026-12-21', '2026-12-30', '2027-03-04'].map((d) => L.chipText(d, T)), ['Today', 'Tomorrow', 'Yesterday', 'Wed, Dec 30', 'Thu, Mar 4, 2027'], 'criterion 6');
 console.log('date shortcut self-check: OK');

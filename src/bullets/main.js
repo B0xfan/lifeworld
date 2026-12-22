@@ -172,7 +172,6 @@ class Bullets {
     const today = dayOf(new Date());
     el.empty();
     el.addClass('lw-date-chip');
-    el.dataset.lwDay = day;
     el.toggleClass('is-past', day < today);
     setIcon(el.createSpan({ cls: 'lw-date-icon' }), 'calendar');
     el.appendText(L.chipText(day, today));
@@ -203,14 +202,14 @@ class Bullets {
     p.registerEvent(this.app.vault.on('rename', () => this.refreshSoon()));
     p.registerEvent(this.app.vault.on('delete', () => this.refreshSoon()));
     p.register(() => { if (this.timer) window.clearTimeout(this.timer); });
-    // At midnight the chips' Today, Tomorrow and Yesterday move on: Live Preview redraws, reading view chips are refilled.
+    // At midnight the chips' Today, Tomorrow and Yesterday move on: Live Preview and every reading view (pop-outs too) redraw.
     let shownDay = dayOf(new Date());
     p.registerInterval(window.setInterval(() => {
       const d = dayOf(new Date());
       if (d === shownDay) return;
       shownDay = d;
       this.refreshSoon();
-      for (const c of Array.from(document.querySelectorAll('a.lw-date-chip[data-lw-day]'))) if (c instanceof HTMLElement && c.dataset.lwDay) this.fillDateChip(c, c.dataset.lwDay);
+      for (const l of this.app.workspace.getLeavesOfType('markdown')) /** @type {{ previewMode?: { rerender: (full: boolean) => void } }} */ (/** @type {unknown} */ (l.view)).previewMode?.rerender(true);
     }, 60000));
   }
   // A note changed: rows that read its properties, and live lists that may hold it, draw again.
@@ -841,8 +840,9 @@ class Bullets {
           const raw = this.raw;
           const at = view.posAtDOM(el);
           const file = fileOf(view.state);
-          const open = () => void openDay(this.day, (linksIn(raw)[0] || { linkpath: raw }).linkpath, file ? file.path : '', false);
-          if (Keymap.isModEvent(e)) { open(); return; }
+          /** @param {string} day */
+          const open = (day) => void openDay(day, day === this.day ? (linksIn(raw)[0] || { linkpath: raw }).linkpath : dayLink(day).slice(2, -2), file ? file.path : '', false);
+          if (Keymap.isModEvent(e)) { open(this.day); return; }
           // Only if the link is still where it was drawn.
           /** @param {number} from @param {number} to @param {string} insert */
           const change = (from, to, insert) => {
@@ -851,11 +851,12 @@ class Bullets {
           };
           new DatePickModal(app, this.day, (day) => change(at, at + raw.length, dayLink(day)), () => {
             // Clear (criterion 7): the link and one space next to it go, the one after first; never the
-            // space of a "- " or "- [ ] " marker, or the line would stop being a bullet.
+            // space of a "- ", "- [ ] ", "> " or "## " marker, or the line would lose its bullet, quote or heading.
             const doc = view.state.doc;
+            if (at > doc.length) { change(at, at, ''); return; } // the note got shorter: change() says so
             const ln = doc.lineAt(at);
             const after = doc.sliceString(at + raw.length, at + raw.length + 1) === ' ';
-            const before = !after && at > ln.from && doc.sliceString(at - 1, at) === ' ' && !/^\s*([-*+]|\d+[.)])( \[.\])? $/.test(doc.sliceString(ln.from, at));
+            const before = !after && at > ln.from && doc.sliceString(at - 1, at) === ' ' && !/^[\s>]*([-*+]( \[.\])?|\d+[.)]( \[.\])?|#{1,6}|\[!\w+\])? $/.test(doc.sliceString(ln.from, at));
             change(before ? at - 1 : at, at + raw.length + (after ? 1 : 0), '');
           }, open).open();
         });
@@ -1162,8 +1163,8 @@ class AtSuggest extends EditorSuggest {
     const dates = /\s$/.test(q) ? [] : L.datesFor(q, today).map((row) => /** @type {AtChoice} */ ({ kind: 'day', row }));
     // After a space with nothing found, the @ was just text ("@noon today"): the menu closes.
     if (!hits.length && !dates.length && /\s/.test(q)) return [];
-    // "@Tom" still offers "Add Tom as a new Person" after Tomorrow; a whole date word ("@tomorrow") does not.
-    const whole = dates.some((d) => d.kind === 'day' && low(d.row.name) === low(q.trim()));
+    // "@Tom" still offers "Add Tom as a new Person" after Tomorrow; a whole date ("@tomorrow", "@dec 30") does not.
+    const whole = dates.length > 0 && /\s/.test(q.trim()) || dates.some((d) => d.kind === 'day' && low(d.row.name) === low(q.trim()));
     const add = hits.length || types.length || whole || !name ? [] : own.map((x) => ({ kind: 'new', name, type: this.withFolder(x, ctx) || x }));
     // Dates before notes (date-shortcut criterion 3), except a note called exactly what was typed ("@Tom").
     const exact = hits.filter((h) => [h.name, ...h.aliases].some((n) => low(n) === low(q.trim())));
@@ -1393,7 +1394,7 @@ class DateModal extends Modal {
 // The date box (criteria 5, 7): a month of days, Monday first like LifeWorld's other calendars, today
 // outlined, the chosen day filled. Today and Tomorrow set at once; arrows move the day, Enter sets it.
 class DatePickModal extends Modal {
-  /** @param {import('obsidian').App} app @param {string} day @param {(day: string) => unknown} done @param {() => unknown} [clear] @param {() => unknown} [openDay] */
+  /** @param {import('obsidian').App} app @param {string} day @param {(day: string) => unknown} done @param {() => unknown} [clear] @param {(day: string) => unknown} [openDay] */
   constructor(app, day, done, clear, openDay) { super(app); this.day = day; this.month = day.slice(0, 7); this.done = done; this.clear = clear; this.openDay = openDay; }
   onOpen() {
     this.setTitle(this.clear ? 'Change the date' : 'Pick a date');
@@ -1415,7 +1416,7 @@ class DatePickModal extends Modal {
     });
     this.draw();
     // Obsidian moves focus to the first button once the box is open; the chosen day takes it back, so Enter sets it.
-    window.setTimeout(() => { const c = this.contentEl.querySelector('.is-chosen'); if (c instanceof HTMLElement) c.focus(); }, 0);
+    window.setTimeout(() => { const c = this.contentEl.querySelector('.is-chosen'); if (c && c.instanceOf(HTMLElement)) c.focus(); }, 0);
   }
   /** @param {string} day */
   set(day) { this.close(); this.done(day); }
@@ -1451,7 +1452,7 @@ class DatePickModal extends Modal {
       .addButton((b) => b.setButtonText('Tomorrow').onClick(() => { const { y: ty, m: tm, d: td } = partsOf(today); this.set(dayOf(new Date(ty, tm - 1, td + 1))); }));
     if (this.clear) s.addButton((b) => b.setButtonText('Clear').onClick(() => { this.close(); if (this.clear) this.clear(); }));
     // A phone has no Cmd+click: the box opens the day too.
-    if (this.openDay) s.addButton((b) => b.setButtonText('Open day').onClick(() => { this.close(); if (this.openDay) this.openDay(); }));
+    if (this.openDay) s.addButton((b) => b.setButtonText('Open day').onClick(() => { this.close(); if (this.openDay) this.openDay(this.day); }));
     s.addButton((b) => b.setButtonText('Set').setCta().onClick(() => this.set(this.day)));
     const chosen = /** @type {HTMLElement | null} */ (grid.querySelector('.is-chosen'));
     if (chosen) chosen.focus();
