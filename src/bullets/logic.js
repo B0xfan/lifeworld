@@ -376,8 +376,10 @@ function gapAfter(lines, i) {
   if (head) while (end + 1 < lines.length && lines[end + 1].trim() && depthOf(lines[end + 1]) > head.depth) end++;
   const rest = lines.slice(end + 1);
   if (rest.every((x) => !x.trim())) return { end, text: '\n'.repeat(Math.max(0, 2 - rest.length)), move: true };
-  const para = !!rest[0].trim() && !listLine(rest[0]) && !/^\s/.test(rest[0]);
-  return { end, text: para ? '\n\n\n' : '', move: para };
+  // A plain paragraph only (not a heading, quote, table or code fence): a blank line, the cursor's, then another.
+  const k = rest.findIndex((x) => x.trim());
+  const para = !listLine(rest[k]) && !/^(\s|#|>|\||```|~~~)/.test(rest[k]);
+  return { end, text: para ? '\n'.repeat(Math.max(0, 3 - k)) : '', move: para };
 }
 
 // The child indent for a bullet's indent: one more tab, or four more spaces when it is indented with spaces.

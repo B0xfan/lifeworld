@@ -46,7 +46,9 @@
 a.tag.lw-bt-tag { border: 0; padding: 1px 8px; color: var(--lw-bt-c); background-color: color-mix(in srgb, var(--lw-bt-c) 16%, transparent); }
 /* A typed line shows its icon in place of the list dot (owner's 2026-12-22 picture). */
 .lw-bt-line .list-bullet, li.lw-bt-li > .list-bullet { visibility: hidden; }
-li.lw-bt-li { list-style: none; }
+ul > li.lw-bt-li { list-style: none; }
+/* Folded, the dot comes back with its ring, the only sign of the hidden lines. */
+.lw-bt-line .is-collapsed ~ .cm-formatting-list .list-bullet, li.lw-bt-li.is-collapsed > .list-bullet { visibility: visible; }
 /* Field rows: the name small and muted on the left, the value on the right. */
 .lw-bt-rows { display: grid; gap: 1px; margin: 2px 0 6px var(--size-4-2); }
 .lw-bt-row { display: flex; align-items: center; gap: var(--size-4-3); min-width: 0; }
