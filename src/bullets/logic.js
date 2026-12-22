@@ -365,6 +365,21 @@ function foldable(lines, i) {
   });
 }
 
+// Where a bullet's block (its line and the lines indented under it) ends, and the blank lines to add after it so
+// words typed below do not join its last line: at the note's end, or right before a plain paragraph. move: the
+// cursor goes to the line after the blank one.
+/** @param {string[]} lines @param {number} i */
+function gapAfter(lines, i) {
+  const head = listLine(lines[i]);
+  const depthOf = (/** @type {string} */ s) => { const l = listLine(s); return l ? l.depth : /^\s*/.exec(s)[0].replace(/\t/g, '    ').length; };
+  let end = i;
+  if (head) while (end + 1 < lines.length && lines[end + 1].trim() && depthOf(lines[end + 1]) > head.depth) end++;
+  const rest = lines.slice(end + 1);
+  if (rest.every((x) => !x.trim())) return { end, text: '\n'.repeat(Math.max(0, 2 - rest.length)), move: true };
+  const para = !!rest[0].trim() && !listLine(rest[0]) && !/^\s/.test(rest[0]);
+  return { end, text: para ? '\n\n\n' : '', move: para };
+}
+
 // The child indent for a bullet's indent: one more tab, or four more spaces when it is indented with spaces.
 /** @param {string} indent */
 const childIndent = (indent) => (/ /.test(indent) ? `${indent}    ` : `${indent}\t`);
@@ -496,4 +511,4 @@ function initials(name) {
   return (Array.from(w[0])[0] + Array.from(w[w.length - 1])[0]).toUpperCase();
 }
 
-export { COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, initials };
+export { COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, initials };

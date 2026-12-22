@@ -167,6 +167,14 @@ assert.deepStrictEqual(['- Sync with Mara #', 'Sync with Mara #', '## Notes #', 
   .map((x) => L.typesFit(x, x.lastIndexOf('#'), x.lastIndexOf('#') + 1)), [true, true, false, false, false, true, false, true, true, true]);
 // # on an empty line or empty bullet asks for the words; the marker's space must not read as words.
 assert.deepStrictEqual(['#', '- #', '\t- #', '1. #', '- [ ] #', '- Call Ann #'].map((x) => !L.anyLine(x.slice(0, x.lastIndexOf('#'))).text.trim()), [true, true, true, true, true, false]);
+// Blank lines after a new type's block: at the note's end and before a paragraph, so typed words stay out of its last field.
+assert.deepStrictEqual(L.gapAfter(['- Q'], 0), { end: 0, text: '\n\n', move: true });
+assert.deepStrictEqual(L.gapAfter(['- Q', '\t- Decided by:: Mara'], 0), { end: 1, text: '\n\n', move: true }, 'fields already there: the gap goes after them');
+assert.deepStrictEqual(L.gapAfter(['- Q', ''], 0), { end: 0, text: '\n', move: true });
+assert.deepStrictEqual(L.gapAfter(['- Q', '', ''], 0), { end: 0, text: '', move: true });
+assert.deepStrictEqual(L.gapAfter(['- Q', 'A paragraph'], 0), { end: 0, text: '\n\n\n', move: true });
+assert.deepStrictEqual(L.gapAfter(['- Q', '- R'], 0), { end: 0, text: '', move: false }, 'another bullet below: nothing added');
+assert.deepStrictEqual(L.gapAfter(['- Q', '\t- child', '- R'], 0), { end: 1, text: '', move: false });
 console.log('test-bullets: all passed');
 
 // Code-review fixes (at-menu-types job).

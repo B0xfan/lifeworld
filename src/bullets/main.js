@@ -206,16 +206,20 @@ class Bullets {
     // Where the words start, from the line as it is (a #task at the very start leaves no marker to keep).
     if (type === L.TASK) return this.makeTask(editor, file, line, original, L.anyLine(original).textAt, body);
     if (type.where === 'folder') return this.linkOwnNote(editor, file, line, original, l.textAt, body, type, bullet);
-    const have = L.fieldsUnder(this.docLines(editor), line).map((f) => f.name);
+    const lines = this.docLines(editor);
+    const have = L.fieldsUnder(lines, line).map((f) => f.name);
     const add = L.fieldLinesFor(type, l.indent, have, this.startValues(type, body, file));
     const head = bullet ? `${l.indent}${bullet}${body}` : text;
-    const next = line + 1 < editor.lineCount() ? editor.getLine(line + 1) : '';
-    // At the note's end, an empty line goes under the fields too, or every click below lands in them.
-    const gap = add.length && (line + 1 >= editor.lineCount() || (next.trim() && !L.listLine(next) && !/^\s/.test(next))) ? '\n' : '';
-    // One change, so one Cmd+Z takes the tag and the field lines back.
-    editor.transaction({ changes: [{ from: { line, ch: 0 }, to: { line, ch: original.length }, text: `${head}${head.endsWith(' ') ? '' : ' '}#${type.name}${add.length ? `\n${add.join('\n')}` : ''}${gap}` }] });
+    // At the note's end or before a paragraph, blank lines go under the block too, or every click and word below lands in its last field.
+    const gap = add.length ? L.gapAfter(lines, line) : { end: line, text: '', move: false };
+    const tagged = `${head}${head.endsWith(' ') ? '' : ' '}#${type.name}${add.length ? `\n${add.join('\n')}` : ''}`;
+    // One transaction, so one Cmd+Z takes the tag, the field lines and the blank lines back.
+    /** @type {import('obsidian').EditorChange[]} */
+    const changes = [{ from: { line, ch: 0 }, to: { line, ch: original.length }, text: gap.end === line ? tagged + gap.text : tagged }];
+    if (gap.end !== line && gap.text) changes.push({ from: { line: gap.end, ch: lines[gap.end].length }, text: gap.text });
+    editor.transaction({ changes });
     // The cursor goes past the fields, so they fold into their row and writing goes on below.
-    if (gap) editor.setCursor({ line: line + add.length + 1, ch: 0 });
+    if (gap.move) editor.setCursor({ line: gap.end + add.length + 2, ch: 0 });
   }
   // Link fields that fill themselves when a type is given (criterion 19): a field set to link to a type gets
   // the line's links to that type's notes; one linking to Project, with none on the line, gets the note's project.
@@ -814,7 +818,8 @@ class Bullets {
           out.push({ from: row.from, to: row.from, d: Decoration.line({ class: 'lw-bt-fieldline' }), line: true });
           if (touched(row.from, row.to)) continue;
           out.push({ from: row.from + fl.nameAt, to: row.from + fl.valueAt, d: Decoration.replace({ widget: new Label(fl.name, row.from + fl.valueAt) }) });
-          if (fd) out.push({ from: row.to, to: row.to, d: Decoration.widget({ widget: new Caret(fd, n + fl.line, !fl.value), side: 1 }) });
+          // A filled text field has nothing to click: no button, so the keyboard does not stop on an empty one.
+          if (fd && (!fl.value || fd.kind !== 'text')) out.push({ from: row.to, to: row.to, d: Decoration.widget({ widget: new Caret(fd, n + fl.line, !fl.value), side: 1 }) });
           else if (!fl.value) out.push({ from: row.to, to: row.to, d: Decoration.widget({ widget: new Caret({ name: fl.name, kind: 'text' }, n + fl.line, true), side: 1 }) });
         }
       }
