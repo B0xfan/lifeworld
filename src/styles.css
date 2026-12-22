@@ -52,7 +52,7 @@ a.tag.lw-bt-tag { border: 0; padding: 1px 8px; color: var(--lw-bt-c); background
 .lw-bt-name { display: inline-block; flex: 0 0 7.5em; width: 7.5em; color: var(--text-muted); font-size: var(--font-smaller); cursor: text; }
 .lw-bt-value { min-width: 0; overflow-wrap: anywhere; }
 .lw-bt-value.is-empty, .lw-bt-list td.is-empty { color: var(--text-faint); }
-.lw-bt-value.is-button, .lw-bt-caret.is-button, .lw-bt-list-row { cursor: var(--cursor); }
+.lw-bt-value.is-button, .lw-bt-caret.is-button, .lw-bt-tail.is-button, .lw-bt-list-row { cursor: var(--cursor); }
 .lw-bt-caret { display: inline-flex; vertical-align: middle; margin-left: var(--size-4-1); color: var(--text-faint); --icon-size: var(--icon-xs); }
 .lw-bt-tail .lw-bt-value { margin-left: var(--size-4-1); }
 .lw-bt-fieldline .list-bullet { visibility: hidden; }

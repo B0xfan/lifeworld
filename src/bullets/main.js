@@ -210,9 +210,12 @@ class Bullets {
     const add = L.fieldLinesFor(type, l.indent, have, this.startValues(type, body, file));
     const head = bullet ? `${l.indent}${bullet}${body}` : text;
     const next = line + 1 < editor.lineCount() ? editor.getLine(line + 1) : '';
-    const gap = add.length && next.trim() && !L.listLine(next) && !/^\s/.test(next) ? '\n' : '';
+    // At the note's end, an empty line goes under the fields too, or every click below lands in them.
+    const gap = add.length && (line + 1 >= editor.lineCount() || (next.trim() && !L.listLine(next) && !/^\s/.test(next))) ? '\n' : '';
     // One change, so one Cmd+Z takes the tag and the field lines back.
     editor.transaction({ changes: [{ from: { line, ch: 0 }, to: { line, ch: original.length }, text: `${head}${head.endsWith(' ') ? '' : ' '}#${type.name}${add.length ? `\n${add.join('\n')}` : ''}${gap}` }] });
+    // The cursor goes past the fields, so they fold into their row and writing goes on below.
+    if (gap) editor.setCursor({ line: line + add.length + 1, ch: 0 });
   }
   // Link fields that fill themselves when a type is given (criterion 19): a field set to link to a type gets
   // the line's links to that type's notes; one linking to Project, with none on the line, gets the note's project.
@@ -711,16 +714,23 @@ class Bullets {
       eq(o) { return o instanceof Caret && o.fd.name === this.fd.name && o.fd.kind === this.fd.kind && String(o.fd.options) === String(this.fd.options) && o.line === this.line && o.empty === this.empty; }
       /** @param {import('@codemirror/view').EditorView} view */
       toDOM(view) {
-        const el = createSpan({ cls: 'lw-bt-tail' });
+        // The whole tail ("Add…" and the arrow) is the button: a text field puts the cursor in its value to type.
+        const el = createSpan({ cls: 'lw-bt-tail is-button', attr: { role: 'button', tabindex: '0', 'aria-label': `${this.fd.kind === 'text' ? 'Type' : 'Pick'} ${this.fd.name}` } });
         if (this.empty) el.createSpan({ cls: 'lw-bt-value is-empty', text: 'Add…' });
-        if (this.fd.kind === 'text') return el;
-        const c = el.createSpan({ cls: 'lw-bt-caret is-button', attr: { role: 'button', tabindex: '0', 'aria-label': `Pick ${this.fd.name}` } });
-        setIcon(c, 'chevron-down');
-        c.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
-        c.addEventListener('click', (e) => {
+        if (this.fd.kind !== 'text') setIcon(el.createSpan({ cls: 'lw-bt-caret' }), 'chevron-down');
+        el.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+        /** @param {MouseEvent | KeyboardEvent} e */
+        const go = (e) => {
           e.preventDefault(); e.stopPropagation();
           const lineNo = this.line;
-          pickValue(e, this.fd, (val) => {
+          if (this.fd.kind === 'text') {
+            if (lineNo > view.state.doc.lines) return;
+            const ln = view.state.doc.line(lineNo);
+            const fl = L.fieldLine(ln.text);
+            if (fl) { view.dispatch({ selection: { anchor: ln.from + fl.valueAt + fl.value.length } }); view.focus(); }
+            return;
+          }
+          pickValue(/** @type {MouseEvent} */ (e), this.fd, (val) => {
             if (lineNo > view.state.doc.lines) return;
             const ln = view.state.doc.line(lineNo);
             const fl = L.fieldLine(ln.text);
@@ -728,7 +738,9 @@ class Bullets {
             // Through the editor, so it is one Cmd+Z (criterion 4).
             view.dispatch({ changes: { from: ln.from + fl.valueAt, to: ln.to, insert: this.fd.kind === 'link' ? L.addLink(fl.value, val) : val || '' } });
           });
-        });
+        };
+        el.addEventListener('click', go);
+        el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') go(e); });
         return el;
       }
       ignoreEvent() { return true; }
