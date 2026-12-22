@@ -28,6 +28,8 @@ class Component {
   register(fn) { this._events.push(fn); }
 }
 class Plugin extends Component { registerEvent() {}
+  // unref: a plugin a test never unloads must not keep node running.
+  registerInterval(id) { if (id && id.unref) id.unref(); this.register(() => clearInterval(id)); return id; }
   // The typed bullets' hooks (2026-11-10): accepted, not run.
   registerEditorSuggest() {} registerMarkdownPostProcessor() {} registerMarkdownCodeBlockProcessor() {} registerEditorExtension() {}
   constructor(app, manifest) { super(); this.app = app; this.manifest = manifest; }
@@ -76,6 +78,9 @@ let useFakeCM = true; // off for the task links checks below, which load the rea
 Module._load = function (req, ...a) { return req === 'obsidian' ? fakeObsidian : (useFakeCM && fakeCM[req]) || load.call(this, req, ...a); };
 
 const LW = require(path.join(ROOT, 'main.js')).default; // the new-install start (no test vault settings)
+// The typed bullets' midnight timer (2026-12-22) uses window's timers; set after the load, which
+// hands LW.vault to tests only when there is no window.
+if (!global.window) global.window = global;
 const { fromSrc } = require('./lib/paths');
 const IDS = ['a4-projects', 'a4-today', 'a4-planner', 'a4-sidebar'];
 let n = 0;
