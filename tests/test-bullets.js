@@ -165,6 +165,8 @@ assert.deepStrictEqual(L.fieldLinesFor(L.typeFor(grown, 'journal'), '  ', [], {}
 // Review: which lines the # type menu fits (bullet or plain line, empty ones too, nothing after; not a heading, quote or table).
 assert.deepStrictEqual(['- Sync with Mara #', 'Sync with Mara #', '## Notes #', '> a quote #', '| a | b #', '- #', '- a # b', '- ## heading bullet #', '#', '  #']
   .map((x) => L.typesFit(x, x.lastIndexOf('#'), x.lastIndexOf('#') + 1)), [true, true, false, false, false, true, false, true, true, true]);
+// # on an empty line or empty bullet asks for the words; the marker's space must not read as words.
+assert.deepStrictEqual(['#', '- #', '\t- #', '1. #', '- [ ] #', '- Call Ann #'].map((x) => !L.anyLine(x.slice(0, x.lastIndexOf('#'))).text.trim()), [true, true, true, true, true, false]);
 console.log('test-bullets: all passed');
 
 // Code-review fixes (at-menu-types job).

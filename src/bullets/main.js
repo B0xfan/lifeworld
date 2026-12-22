@@ -187,13 +187,14 @@ class Bullets {
     const list = L.listLine(text);
     const bullet = !list && type !== L.TASK ? '- ' : '';
     const l = list || L.anyLine(text);
-    if (!l.text.trim()) {
+    // Empty is judged before trimming: "- " trimmed to "-" no longer reads as a bullet.
+    if (!L.anyLine(original.slice(0, at) + rest).text.trim()) {
       // # typed on an empty line: the words are asked for, then it goes on as if they were typed before the #.
       const tn = type === L.TASK ? 'task' : type.name;
       new TextModal(this.app, `New ${tn}`, '', (v) => {
         const words = v.trim();
         if (!words) return;
-        if (editor.getLine(line) !== original) { new Notice('The line changed meanwhile, so nothing was added.'); return; }
+        if (line >= editor.lineCount() || editor.getLine(line) !== original) { new Notice('The line changed meanwhile, so nothing was added.'); return; }
         const head = original.slice(0, at);
         const at2 = head.length + words.length + 1;
         editor.transaction({ changes: [{ from: { line, ch: 0 }, to: { line, ch: original.length }, text: `${head}${words} ${original.slice(at)}` }] });
