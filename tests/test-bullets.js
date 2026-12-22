@@ -255,6 +255,7 @@ assert.deepStrictEqual(dt('feb 30'), []);
 assert.deepStrictEqual(dt('2026-12-30'), ['Wed, Dec 30|2026-12-30']);
 assert.deepStrictEqual(dt('2025-03-04'), ['Tue, Mar 4, 2025|2025-03-04'], 'a full date can be in the past');
 assert.deepStrictEqual(dt('2026-13-01'), []);
+assert.deepStrictEqual(dt('12/30'), ['Wed, Dec 30|2026-12-30'], 'the quick add day words work here too');
 assert.deepStrictEqual(dt('ann lee'), []);
 assert.deepStrictEqual(dt('decision'), [], 'a word that only starts like a month is no date');
 assert.deepStrictEqual(['2026-12-22', '2026-12-23', '2026-12-21', '2026-12-30', '2027-03-04'].map((d) => L.chipText(d, T)), ['Today', 'Tomorrow', 'Yesterday', 'Wed, Dec 30', 'Thu, Mar 4, 2027'], 'criterion 6');

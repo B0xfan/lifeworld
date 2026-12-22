@@ -4,7 +4,8 @@
 // the same "Field:: value" form Dataview reads.
 'use strict';
 
-import { pad2, addDays, daysBetween, weekdayOf, partsOf } from '../core/dates';
+import { addDays, daysBetween, weekdayOf, partsOf } from '../core/dates';
+import { parseDayWord } from '../core/quickadd';
 
 /** @typedef {{ name: string, kind: 'text' | 'date' | 'choice' | 'link', options?: string[], default?: string, to?: string }} BtField */
 /** @typedef {{ name: string, color: string, aliases: string[], fields: BtField[], where: 'note' | 'folder', folder?: string, props?: Record<string, string> }} BtType */
@@ -551,20 +552,9 @@ function datesFor(typed, today) {
       add(`Next ${name}`, addDays(today, ahead + 7));
     });
   }
-  /** @param {number} y @param {number} m @param {number} d */
-  const real = (y, m, d) => (m >= 1 && m <= 12 && d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate() ? `${y}-${pad2(m)}-${pad2(d)}` : null);
-  const md = /^([a-z]{3,})\.? (\d{1,2})$/.exec(s) || /^(\d{1,2}) ([a-z]{3,})$/.exec(s);
-  if (md) {
-    const [word, num] = /\d/.test(md[1]) ? [md[2], md[1]] : [md[1], md[2]];
-    const m = MONTHS.findIndex((x) => low(x).startsWith(word)) + 1;
-    const y = partsOf(today).y;
-    const now = m ? real(y, m, Number(num)) : null;
-    // Feb 29 passed this year: the next one to come may be years away, so none is offered.
-    const day = now && now < today ? real(y + 1, m, Number(num)) : now;
-    if (day) add(dayText(day, today), day);
-  }
-  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  if (iso) { const day = real(Number(iso[1]), Number(iso[2]), Number(iso[3])); if (day) add(dayText(day, today), day); }
+  // Anything else LifeWorld's quick add reads as a day (dec 30, 30 dec, 2026-12-30, 12/30, in 3 days).
+  const day = out.length ? null : parseDayWord(s, today);
+  if (day) add(dayText(day, today), day);
   return out;
 }
 
@@ -577,4 +567,4 @@ function initials(name) {
   return (Array.from(w[0])[0] + Array.from(w[w.length - 1])[0]).toUpperCase();
 }
 
-export { COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, initials, DAY_NAMES, MONTHS, dayText, chipText, dateMenu, datesFor };
+export { COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, initials, MONTHS, dayText, chipText, dateMenu, datesFor };
