@@ -6,16 +6,17 @@ const assert = require('assert');
 const { fromSrc } = require('./lib/paths');
 const L = fromSrc('bullets/logic');
 
-const types = L.starterTypes();
+// The rules below are checked against Person and Decision only (the first two starter types).
+const types = L.starterTypes().slice(0, 2);
 const person = types[0]; const decision = types[1];
 
-// Criterion 1: starter types; a saved list is cleaned, never holds "task", names unique.
-assert.deepStrictEqual(types.map((t) => t.name), ['Person', 'Decision']);
+// Criterion 1: starter types (at-menu-types criterion 8 adds the suggested ones); a saved list is cleaned, never holds "task", names unique.
+assert.deepStrictEqual(L.starterTypes().map((t) => t.name), ['Person', 'Decision', 'Meeting', 'Journal', 'Project', 'Goal', 'Habit', 'Topic', 'Video', 'Source', 'Company']);
 assert.strictEqual(person.where, 'folder');
 assert.deepStrictEqual(person.props, { type: 'person' });
 const cleaned = L.cleanTypes([{ name: 'task' }, { name: '#Place', color: 'nope', aliases: ['beach', 'Place', 'task'], fields: [{ name: 'Town', kind: 'odd' }, { name: 'bad::name' }] }, { name: 'place' }, null, { name: '12' }]);
 assert.deepStrictEqual(cleaned, [{ name: 'Place', color: 'blue', aliases: ['beach'], fields: [{ name: 'Town', kind: 'text' }], where: 'note' }]);
-assert.deepStrictEqual(L.cleanTypes(undefined).map((t) => t.name), ['Person', 'Decision']);
+assert.deepStrictEqual(L.cleanTypes(undefined).map((t) => t.name), ['Person', 'Decision'], 'no saved list: the first two only, so a setup already on gets nothing new unasked');
 assert.deepStrictEqual(L.cleanTypes([]), [], 'an empty saved list stays empty (the user removed both)');
 
 // Criterion 10: the # menu. Prefix matches first, then other names, then did-you-mean, then Create.
@@ -115,6 +116,8 @@ assert.deepStrictEqual(L.peopleFor(people, 'lo').map((p) => p.name), ['Lopez Bak
 assert.deepStrictEqual(L.peopleFor(people, 'COUNT').map((p) => p.name), ['Ada Lovelace']);
 assert.deepStrictEqual(L.peopleFor(people, 'zz'), []);
 assert.strictEqual(L.peopleFor(people, '').length, 3);
+assert.deepStrictEqual(L.peopleFor(people, 'mara lo').map((p) => p.name), ['Mara Lopez'], 'several words, from a word start');
+assert.deepStrictEqual(L.peopleFor(people, 'lopez b').map((p) => p.name), ['Lopez Bakery']);
 // Review r2: "```js" inside an open block does not close it.
 assert.strictEqual(L.fenceAfter('```', '```js'), '```');
 assert.strictEqual(L.fenceAfter('```', '  ```  '), '');
@@ -133,4 +136,85 @@ assert.strictEqual(L.guessFolder(decision, vault), '', 'Decision has no props an
 assert.strictEqual(L.guessFolder(person, [{ path: 'C/People/Family/A.md', fm: { type: 'person' } }, { path: 'C/People/Family/B.md', fm: { type: 'person' } }, { path: 'C/People/Work/D.md', fm: { type: 'person' } }]), 'C/People', 'subfolders: the folder they share');
 assert.strictEqual(L.guessFolder(person, [{ path: 'P/A.md', fm: { type: ['client', 'person'] } }]), 'P', 'a list property holding person');
 assert.strictEqual(L.guessFolder({ ...person, props: { status: '' } }, [{ path: 'Journal/A.md' }, { path: 'Journal/B.md' }]), '', 'an empty starting value matches nothing');
+// At-menu-types job (2026-12-22).
+// Criteria 8, 20: suggested types are added only when missing; nothing already there changes.
+const mine = L.cleanTypes([{ name: 'Goal', color: 'green', where: 'note' }, { name: 'Person', where: 'folder', folder: 'People', props: { type: 'person' } }]);
+const grown = L.withSuggested(mine);
+assert.deepStrictEqual(grown.slice(0, 2), mine, 'own types first and unchanged');
+assert.deepStrictEqual(grown.slice(2).map((t) => t.name), ['Meeting', 'Journal', 'Project', 'Habit', 'Topic', 'Video', 'Source', 'Company'], 'Goal already there: not added twice');
+assert.deepStrictEqual(L.withSuggested(grown), grown, 'twice adds nothing');
+const meeting = L.typeFor(grown, 'meeting');
+assert.deepStrictEqual(meeting.fields, [{ name: 'People', kind: 'link', to: 'Person' }, { name: 'Project', kind: 'link', to: 'Project' }]);
+assert.deepStrictEqual(L.cleanTypes([meeting])[0], meeting, 'a link field keeps its "Link to" when saved and read back');
+assert.strictEqual(L.cleanTypes([{ name: 'X', fields: [{ name: 'A', kind: 'text', to: 'Person' }] }])[0].fields[0].to, undefined, 'only link fields keep "Link to"');
+assert.deepStrictEqual(L.typeFor(grown, 'video').aliases, ['movie']);
+// Icons from the name or another name, a note icon otherwise.
+assert.deepStrictEqual([L.iconOf('task'), L.iconOf('note'), L.iconOf(L.typeFor(grown, 'company')), L.iconOf({ name: 'Key-Element', aliases: [] }), L.iconOf({ name: 'Beach', aliases: ['movie'] }), L.iconOf({ name: 'Beach', aliases: [] })],
+  ['check-square', 'file-text', 'building-2', 'gem', 'film', 'file-text']);
+// Criteria 2, 5: what follows the @.
+assert.deepStrictEqual([L.atQuery(''), L.atQuery('pa'), L.atQuery('goal/'), L.atQuery('Goal/bu'), L.atQuery('a/b/c')],
+  [{ type: null, q: '' }, { type: null, q: 'pa' }, { type: 'goal', q: '' }, { type: 'Goal', q: 'bu' }, { type: 'a', q: 'b/c' }]);
+// Criterion 6: folders named after the type, -ies plurals and other names.
+const company = L.typeFor(grown, 'company');
+assert.strictEqual(L.guessFolder({ ...company, props: {} }, [{ path: 'My Life/Companies/Acme.md' }]), 'My Life/Companies', 'Company finds Companies');
+assert.strictEqual(L.guessFolder({ ...L.typeFor(grown, 'video'), props: {} }, [{ path: 'Media/Movies/Heat.md' }]), 'Media/Movies', 'Video finds Movies');
+assert.strictEqual(L.guessFolder(L.typeFor(L.suggestedTypes(), 'goal'), [{ path: 'Life/G/A.md', fm: { type: 'goal' } }, { path: 'Goals/x.md' }]), 'Life/G', 'notes with type: goal beat the folder name');
+// Criterion 19: starting values go ahead of defaults; fields already there are skipped.
+assert.deepStrictEqual(L.fieldLinesFor(meeting, '', ['project'], { people: '[[Paul Vance]]' }), ['\t- People:: [[Paul Vance]]']);
+assert.deepStrictEqual(L.fieldLinesFor(L.typeFor(grown, 'journal'), '  ', [], {}), ['      - People:: ', '      - Kind:: ']);
+// Review: which lines the # type menu fits (bullet or plain line, words before, nothing after; not a heading, quote or table).
+assert.deepStrictEqual(['- Sync with Mara #', 'Sync with Mara #', '## Notes #', '> a quote #', '| a | b #', '- #', '- a # b', '- ## heading bullet #']
+  .map((x) => L.typesFit(x, x.lastIndexOf('#'), x.lastIndexOf('#') + 1)), [true, true, false, false, false, false, false, true]);
 console.log('test-bullets: all passed');
+
+// Code-review fixes (at-menu-types job).
+assert.deepStrictEqual(L.peopleFor(people, 'mara lopez ').map((p) => p.name), [], 'a space after the whole name: no match, so the @ menu closes');
+assert.deepStrictEqual(L.peopleFor(people, 'mara ').map((p) => p.name), ['Mara Lopez'], 'a space after a first name still finds the full name');
+assert.deepStrictEqual(L.peopleFor(people, ' '), [], '"@ " matches nothing');
+assert.strictEqual(L.addLink('[[Ann]], [[Bob]]', '[[Cara]]'), '[[Ann]], [[Bob]], [[Cara]]', 'a pick joins the links there');
+assert.strictEqual(L.addLink('', '[[Cara]]'), '[[Cara]]');
+assert.strictEqual(L.addLink('[[Ann]]', '[[Ann]]'), '', 'picking one already there takes it off');
+assert.strictEqual(L.addLink('[[Ann]], [[Bob|B, Jr]]', '[[Ann]]'), '[[Bob|B, Jr]]', 'an alias with a comma stays whole');
+assert.deepStrictEqual(L.pickLinks(['[[A]]', '[[B]]'], '[[C]]'), ['[[A]]', '[[B]]', '[[C]]'], 'a property list keeps its links');
+assert.deepStrictEqual(L.pickLinks(['[[A]]'], null), []);
+assert.strictEqual(L.addLink('[[Ann]]', null), '', 'null clears');
+const renamed = L.renameLinks(L.starterTypes(), 'Person', 'Contacts');
+assert.deepStrictEqual(renamed.find((t) => t.name === 'Meeting').fields.map((f) => f.to), ['Contacts', 'Project'], 'Link to follows a renamed type');
+assert.strictEqual(L.renameLinks(renamed, 'Contacts', 'contacts'), renamed, 'a change of case only changes nothing');
+const fold = (s) => L.foldable(s.split('\n'), 0);
+assert.strictEqual(fold('- Launch #Decision\n\t- Decided by:: Mara\n\t- Final:: yes'), true);
+assert.strictEqual(fold('- Launch #Decision\n\t- Decided by:: Mara\n\t\t- after the budget call\n\t- Final:: yes'), false, 'a field with lines under it stays unfolded');
+assert.strictEqual(fold('- Launch #Decision\n\t- Final:: yes\n- Next'), true);
+assert.strictEqual(fold('- Launch #Decision\n\t- a note'), false, 'no fields: nothing to fold');
+assert.strictEqual(fold('- Launch #Decision\n\t- Final:: yes\n## Next'), true, 'a heading right after the fields is not under them');
+assert.strictEqual(fold('- Launch #Decision\n\t- Final:: yes\nPlain words'), true, 'nor is plain text');
+assert.strictEqual(fold('- Launch #Decision\n\t- Decided by:: Mara\n\n\t\t- after the budget call'), false, 'a deeper line after a blank one is still under the field');
+assert.deepStrictEqual(L.fieldLinesFor({ name: 'X', aliases: [], fields: [{ name: 'Constructor', kind: 'text' }] }, '', []), ['\t- Constructor:: '], 'no built-in value for a field called Constructor');
+assert.strictEqual(L.iconOf({ name: 'Constructor', aliases: [] }), L.iconOf({ name: 'Beach', aliases: [] }), 'nor a built-in icon');
+assert.strictEqual(L.addLink('[[Ann Lee|Ann]]', '[[Ann Lee]]'), '', 'an aliased link comes off too');
+assert.strictEqual(L.addLink('Bob and [[Ann]]', '[[Ann]]'), 'Bob and', 'words stay, the link comes off');
+assert.strictEqual(L.addLink('[[Ann]], Bob', '[[Cara]]'), '[[Ann]], Bob, [[Cara]]');
+assert.strictEqual(L.addLink('[[A]], [[B]], [[C]]', '[[B]]'), '[[A]], [[C]]');
+assert.deepStrictEqual(L.pickLinks(['[[Ann Lee|Ann]]'], '[[Ann Lee]]'), []);
+assert.deepStrictEqual(L.propLinks([['Beta']]), ['[[Beta]]'], 'an unquoted [[Beta]] in YAML');
+assert.deepStrictEqual(L.propLinks(['[[A]]', null, '']), ['[[A]]'], 'blank list items dropped');
+assert.deepStrictEqual(L.propLinks('Bob and [[Ann]]'), ['Bob and [[Ann]]'], 'text is never split, so no words are lost');
+assert.deepStrictEqual(L.propLinks([['Lee', 'Ann']]), ['[[Lee, Ann]]'], 'a comma in an unquoted link name');
+assert.deepStrictEqual(L.pickLinks(['Bob and [[Ann]]'], '[[Cara]]'), ['Bob and [[Ann]]', '[[Cara]]']);
+assert.deepStrictEqual(L.pickLinks(['Bob and [[Ann]]'], '[[Ann]]'), ['Bob and'], 'only the link comes off');
+assert.deepStrictEqual(L.pickLinks(['[[Ann]] (lead)', '[[Bob]]'], '[[Ann]]'), ['(lead)', '[[Bob]]']);
+assert.deepStrictEqual(L.pickLinks(['[[Ann]], [[Bob]]'], '[[Ann]]'), ['[[Bob]]']);
+assert.deepStrictEqual(L.propLinks(undefined), []);
+assert.strictEqual(L.prop({}, 'Constructor'), undefined);
+assert.strictEqual(L.prop({ decided_by: 'Mara' }, 'Decided by'), 'Mara');
+assert.deepStrictEqual(L.bulletsIn('- Launch #Decision\n\t- Constructor:: Bob', { name: 'Decision', aliases: [] })[0].fields, { constructor: 'Bob' });
+const lk = (body, paths) => { const out = []; let i = 0; for (const p of paths) { const at = body.indexOf('[[', i); const to = body.indexOf(']]', at) + 2; out.push({ from: at, to, path: p }); i = to; } return out; };
+let body = 'Talk to [[Ann Lee]] tomorrow';
+assert.strictEqual(L.noteLinkFor(body, lk(body, ['People/Ann Lee.md']), 'People').path, 'People/Ann Lee.md', 'a person already in the folder is linked');
+body = 'Met about [[Launch]] with [[Ann Lee]]';
+assert.strictEqual(L.noteLinkFor(body, lk(body, ['Projects/Launch.md', 'People/Ann Lee.md']), 'People').path, 'People/Ann Lee.md', 'not only the first link');
+body = 'Plan the launch with [[Ann]]';
+assert.strictEqual(L.noteLinkFor(body, lk(body, ['People/Ann.md']), 'Projects'), null, 'a link to another type: the words name the note');
+body = '[[Ann]]';
+assert.strictEqual(L.noteLinkFor(body, lk(body, ['']), '').from, 0, 'a line that is one link names the note');
+assert.deepStrictEqual(L.pickLinks(['[[Ann]]', '[[Ann|A]]', '[[Bob]]'], '[[Ann]]'), ['[[Bob]]'], 'a person listed twice goes in one pick');

@@ -4,10 +4,11 @@
 // own corner of the settings file under "bullets". Rules with no Obsidian in them: ./logic.js.
 'use strict';
 
-import { Notice, Modal, Setting, EditorSuggest, TFile, TFolder, Menu, FuzzySuggestModal, MarkdownRenderChild, Keymap, setIcon, normalizePath, editorLivePreviewField, editorInfoField } from 'obsidian';
+import { Notice, Modal, Setting, EditorSuggest, SuggestModal, TFile, TFolder, Menu, FuzzySuggestModal, MarkdownRenderChild, Keymap, setIcon, normalizePath, editorLivePreviewField, editorInfoField } from 'obsidian';
 import * as L from './logic';
 import { PARTS } from '../core/parts';
 import { understand, quickAddPlan } from '../core/quickadd';
+import { vaultFolders } from '../core/vault';
 
 /** @typedef {import('./logic').BtType} BtType */
 /** @typedef {import('./logic').BtField} BtField */
@@ -16,10 +17,24 @@ import { understand, quickAddPlan } from '../core/quickadd';
 
 const HOST = 'lifeworld';
 const TASK_COLOR = 'var(--interactive-accent)';
-/** @param {BtType | 'task'} t */
-const colorOf = (t) => (t === L.TASK ? TASK_COLOR : `var(--color-${t.color})`);
+/** @param {BtType | 'task' | 'note'} t */
+const colorOf = (t) => (t === L.TASK ? TASK_COLOR : t === 'note' ? 'var(--text-muted)' : `var(--color-${t.color})`);
 /** @param {BtType | 'task'} t */
 const nameOf = (t) => (t === L.TASK ? L.TASK : t.name);
+// The name the menus and the typed line show: Task and Note capitalised.
+/** @param {BtType | 'task' | 'note'} t */
+const shownName = (t) => (t === L.TASK ? 'Task' : t === 'note' ? 'Note' : t.name);
+// The type's icon in a small tinted square (the @ and # menus, the typed line, link chips).
+/** @param {HTMLElement} el @param {BtType | 'task' | 'note'} t @param {string} [icon] */
+function iconBox(el, t, icon) {
+  const ic = el.createSpan({ cls: 'lw-bt-icon' });
+  ic.style.setProperty('--lw-bt-c', colorOf(t));
+  setIcon(ic, icon || L.iconOf(t));
+  return ic;
+}
+// A name typed for a new note, with the characters a file name cannot hold taken out.
+/** @param {string} s */
+const cleanName = (s) => s.replace(/[\\/:*?"<>|#^[\]]/g, '').trim();
 /** @param {string} s */
 const low = (s) => String(s || '').toLowerCase();
 // A note path's name: "a/b/Mara.md" -> "Mara".
@@ -91,6 +106,22 @@ class Bullets {
   /** @param {TFile | null} f */
   // The Person type when f is one of its notes (its color draws the pill), else null.
   isPerson(f) { const t = this.ownType(f); return t && low(t.name) === 'person' ? t : null; }
+  // The own-note type whose folder holds f (any properties), for a link chip's icon; null for other notes.
+  /** @param {TFile | null} f */
+  folderTypeOf(f) { return f ? this.types().find((t) => t.where === 'folder' && t.folder && f.path.startsWith(`${t.folder}/`)) || null : null; }
+  // A type's notes as menu rows (its folder and below); [] while it has no folder.
+  /** @param {BtType} t @returns {NoteRow[]} */
+  notesIn(t) {
+    if (!t.folder) return [];
+    return this.app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(`${t.folder}/`)).map((f) => ({ kind: 'note', name: f.basename, aliases: this.aliasesOf(f), f, type: t }));
+  }
+  // Whether this line is inside the note's properties block at the top (the # menu stays out of it).
+  /** @param {import('obsidian').Editor} editor @param {number} line */
+  inProperties(editor, line) {
+    if (editor.getLine(0) !== '---') return false;
+    for (let i = 1; i < line; i++) if (editor.getLine(i) === '---') return false;
+    return true;
+  }
   projects() { return PARTS['a4-projects'] || null; }
   /** @param {TFile | null} f */
   isTaskNote(f) { const pj = this.projects(); return !!pj && f instanceof TFile && !!pj.engine && pj.engine.isTaskFile(f); }
@@ -102,7 +133,7 @@ class Bullets {
     p.register(() => document.body.removeClass('lw-outline'));
     const menu = new TagSuggest(this);
     p.registerEditorSuggest(menu);
-    p.registerEditorSuggest(new PersonSuggest(this));
+    p.registerEditorSuggest(new AtSuggest(this));
     // Obsidian's own tag box answers # first; the # menu goes ahead of it on a bullet's end (it answers nothing elsewhere).
     const list = this.app.workspace.editorSuggest && this.app.workspace.editorSuggest.suggests;
     if (Array.isArray(list) && list.includes(menu)) { list.splice(list.indexOf(menu), 1); list.unshift(menu); }
@@ -152,16 +183,41 @@ class Bullets {
     const type = choice.type;
     // The tag comes out of the line; a #task in the middle leaves one space, not two.
     const text = (original.slice(0, at).replace(/\s+$/, '') + (rest.trim() ? ` ${rest.trimStart()}` : '')).replace(/\s+$/, '');
-    const l = type === L.TASK ? L.anyLine(text) : L.listLine(text);
-    if (!l || !l.text.trim()) { new Notice(`Write the bullet first, then add #${type === L.TASK ? L.TASK : type.name}.`); return; }
+    // A plain line given a type becomes a bullet (criterion 15); task keeps working on plain lines as it was.
+    const list = L.listLine(text);
+    const bullet = !list && type !== L.TASK ? '- ' : '';
+    const l = list || L.anyLine(text);
+    if (!l.text.trim()) { new Notice(`Write the line first, then add #${type === L.TASK ? L.TASK : type.name}.`); return; }
     const body = l.text.trim();
     // Where the words start, from the line as it is (a #task at the very start leaves no marker to keep).
     if (type === L.TASK) return this.makeTask(editor, file, line, original, L.anyLine(original).textAt, body);
-    if (type.where === 'folder') return this.linkOwnNote(editor, file, line, original, l.textAt, body, type);
+    if (type.where === 'folder') return this.linkOwnNote(editor, file, line, original, l.textAt, body, type, bullet);
     const have = L.fieldsUnder(this.docLines(editor), line).map((f) => f.name);
-    const add = L.fieldLinesFor(type, l.indent, have);
+    const add = L.fieldLinesFor(type, l.indent, have, this.startValues(type, body, file));
+    const head = bullet ? `${l.indent}${bullet}${body}` : text;
+    const next = line + 1 < editor.lineCount() ? editor.getLine(line + 1) : '';
+    const gap = add.length && next.trim() && !L.listLine(next) && !/^\s/.test(next) ? '\n' : '';
     // One change, so one Cmd+Z takes the tag and the field lines back.
-    editor.transaction({ changes: [{ from: { line, ch: 0 }, to: { line, ch: original.length }, text: `${text}${text.endsWith(' ') ? '' : ' '}#${type.name}${add.length ? `\n${add.join('\n')}` : ''}` }] });
+    editor.transaction({ changes: [{ from: { line, ch: 0 }, to: { line, ch: original.length }, text: `${head}${head.endsWith(' ') ? '' : ' '}#${type.name}${add.length ? `\n${add.join('\n')}` : ''}${gap}` }] });
+  }
+  // Link fields that fill themselves when a type is given (criterion 19): a field set to link to a type gets
+  // the line's links to that type's notes; one linking to Project, with none on the line, gets the note's project.
+  /** @param {BtType} type @param {string} body @param {TFile} file @returns {Record<string, string>} */
+  startValues(type, body, file) {
+    /** @type {Record<string, string>} */
+    const out = {};
+    const mc = this.app.metadataCache;
+    for (const fd of type.fields) {
+      const to = fd.kind === 'link' && fd.to ? L.typeFor(this.types(), fd.to) : null;
+      if (!to || to === L.TASK || to.where !== 'folder' || !to.folder) continue;
+      const folder = to.folder;
+      const links = linksIn(body).filter((m) => mc.getFirstLinkpathDest(m.linkpath, file.path)?.path.startsWith(`${folder}/`));
+      const text = links.map((m) => body.slice(m.from, m.to)).join(', ');
+      const project = !text && low(to.name) === 'project' ? this.projectOf(file) : null;
+      const pf = project ? this.app.vault.getAbstractFileByPath(project) : null;
+      out[low(fd.name)] = text || (pf instanceof TFile ? `[[${mc.fileToLinktext(pf, file.path, true)}]]` : '');
+    }
+    return out;
   }
   // Whether this line sits inside a code block (the menus stay out of code).
   /** @param {import('obsidian').Editor} editor @param {number} line */
@@ -171,15 +227,13 @@ class Bullets {
 
   // A new type was saved from the box (or "Use Person instead"): the bullet's tag is put right and the type's work done.
   /** @param {import('obsidian').Editor} editor @param {TFile} file @param {number} line0 @param {BtType} type */
+  // The same line if it still ends in a tag (a plain line too, criterion 15), else nothing.
   async afterCreate(editor, file, line0, type) {
-    const line = this.findTagged(editor, line0);
-    if (line < 0) return;
-    const t = /** @type {NonNullable<ReturnType<typeof L.tagAtEnd>>} */ (L.tagAtEnd(editor.getLine(line)));
-    await this.pick(editor, file, line, t.at, t.end, { kind: 'type', type });
+    const m = line0 < editor.lineCount() ? /(^|\s)#([\p{L}\p{N}_-]+)\s*$/u.exec(editor.getLine(line0)) : null;
+    if (!m) return;
+    const at = m.index + m[1].length;
+    await this.pick(editor, file, line0, at, at + 1 + m[2].length, { kind: 'type', type });
   }
-  // The tagged bullet again after a box was open (lines may have moved): the same line if it still ends in a tag, else -1.
-  /** @param {import('obsidian').Editor} editor @param {number} line */
-  findTagged(editor, line) { return line < editor.lineCount() && L.tagAtEnd(editor.getLine(line)) ? line : -1; }
 
   // #task (criterion 2): a real task note through the same code as quick add, then the bullet becomes its link.
   /** @param {import('obsidian').Editor} editor @param {TFile} file @param {number} line @param {string} original @param {number} textAt @param {string} body */
@@ -220,6 +274,15 @@ class Bullets {
     const { facts } = pj.textTaskProjectFacts(file);
     return facts.self || facts.fmPaths[0] || null;
   }
+  // The note a typed line's rows show: a task's first link; an own-note type's first link into its folder
+  // (the first link when no folder is saved), the same note linkOwnNote links.
+  /** @param {string} text @param {BtType | 'task'} type @param {string} from */
+  ownDest(text, type, from) {
+    const dests = linksIn(text).map((m) => this.app.metadataCache.getFirstLinkpathDest(m.linkpath, from));
+    return type === L.TASK ? dests[0] || null : this.pickDest(dests, type);
+  }
+  /** @param {(TFile | null)[]} dests @param {BtType} type */
+  pickDest(dests, type) { return dests.find((d) => d && L.inFolder(d.path, type.folder)) || (!type.folder && dests[0]) || null; }
   // The bullet's text from textAt to the end becomes `text`, in one change (one undo). The line is found
   // again if it moved; false when it was changed meanwhile.
   /** @param {import('obsidian').Editor} editor @param {number} line @param {string} original @param {number} textAt @param {string} text */
@@ -233,21 +296,42 @@ class Bullets {
 
   // An own-note type (criterion 2): the bullet's text names the note; an existing one in the folder is
   // linked, else it is made there with the type's starting properties.
-  /** @param {import('obsidian').Editor} editor @param {TFile} file @param {number} line @param {string} original @param {number} textAt @param {string} body @param {BtType} type */
-  async linkOwnNote(editor, file, line, original, textAt, body, type) {
-    const existing = linksIn(body)[0];
-    const name = (existing ? this.app.metadataCache.getFirstLinkpathDest(existing.linkpath, file.path)?.basename || existing.linkpath : body).replace(/[\\/:*?"<>|#^[\]]/g, '').trim();
+  /** @param {import('obsidian').Editor} editor @param {TFile} file @param {number} line @param {string} original @param {number} textAt @param {string} body @param {BtType} type0 @param {string} [bullet] '- ' when a plain line becomes a bullet */
+  async linkOwnNote(editor, file, line, original, textAt, body, type0, bullet = '') {
+    const mc = this.app.metadataCache;
+    // The folder first (found or asked, as ownNote would), so a link to a Person already in People names the note.
+    let type = type0;
+    // Nothing to name the note with: say so before asking for or saving any folder.
+    if (!L.plain(body).replace(/[\\/:*?"<>|#^[\]]/g, '').trim()) { new Notice(`Write the name first, then add #${type.name}.`); return; }
+    if (!type.folder) {
+      const folder = matchingFolder(this.app, type, this.types()) || await askFolder(this.app, type, `Where do ${type.name} notes go?`, this.types());
+      if (!folder) return;
+      type = await this.setFolder(type, folder);
+    }
+    const links = linksIn(body).map((m) => { const d = mc.getFirstLinkpathDest(m.linkpath, file.path); return { ...m, d, path: d ? d.path : '' }; });
+    const existing = L.noteLinkFor(body, links, type.folder || '');
+    const dest = existing && existing.d;
+    const name = (existing ? dest?.basename || String(existing.linkpath.split('/').pop()) : L.plain(body)).replace(/[\\/:*?"<>|#^[\]]/g, '').trim();
     if (!name) { new Notice(`Write the name first, then add #${type.name}.`); return; }
-    const own = await this.ownNote(type, name);
+    // A link already into the folder is that note (two notes can share a name in subfolders).
+    const own = dest && L.inFolder(dest.path, type.folder) ? { f: dest, made: false, folder: type.folder || '' } : await this.ownNote(type, name);
     if (!own) return;
     const { f, made, folder } = own;
     const link = this.app.metadataCache.fileToLinktext(f, file.path, true);
     // Found by an alias ("Mara" for Mara Lopez): the link shows the words typed.
     const shown = low(f.basename) === low(name) ? '' : `|${name}`;
     // A bullet that already links the note keeps all its words; otherwise its text was the name.
-    const ok = this.replaceLine(editor, line, original, textAt, existing && existing.linkpath && this.app.metadataCache.getFirstLinkpathDest(existing.linkpath, file.path) === f ? `${body} #${type.name}` : `[[${link}${shown}]] #${type.name}`);
+    const ok = this.replaceLine(editor, line, original, textAt, bullet + (existing && mc.getFirstLinkpathDest(existing.linkpath, file.path) === f ? `${body} #${type.name}` : `[[${link}${shown}]] #${type.name}`));
     if (made) new Notice(ok ? `Made ${f.basename} in ${folder}. Cmd+Z takes the link off the bullet; the note stays.` : `Made ${f.basename} in ${folder}. The bullet changed meanwhile, so it was not linked.`);
     else if (!ok) new Notice('The bullet changed meanwhile, so it was not linked.');
+  }
+  // A note linked from a folder found by itself makes that the type's folder (owner's call, 2026-12-22), as the
+  // people menu did, so the person look and link fields know those notes.
+  /** @param {BtType | 'note'} t */
+  keepFolder(t) {
+    if (t === 'note' || !t.folder) return;
+    const saved = this.types().find((x) => x.name === t.name);
+    if (saved && !saved.folder) this.setFolder(saved, t.folder).catch((e) => console.error('[LifeWorld] folder', e));
   }
   // Saves the folder a type's notes go in, chosen or found (criterion 14), and says so once.
   /** @param {BtType} type @param {string} folder @returns {Promise<BtType>} */
@@ -313,11 +397,19 @@ class Bullets {
     const type = L.typeFor(this.types(), /** @type {string} */ (el.dataset.type));
     if (!type || type === L.TASK) return;
     for (const fd of type.fields) {
-      const v = fm[L.propKey(fd.name)];
+      const v = L.prop(fm, fd.name);
       const text = v == null ? '' : Array.isArray(v) ? v.map(String).join(', ') : String(v);
-      this.row(el, fd.name, L.plain(text), fd.kind === 'text' ? null : (e) => this.pickValue(e, fd, (val) => this.app.fileManager.processFrontMatter(f, (m) => { if (val === null) delete m[L.propKey(fd.name)]; else m[L.propKey(fd.name)] = val; })),
+      this.row(el, fd.name, L.plain(text), fd.kind === 'text' ? null : (e) => this.pickValue(e, fd, (val) => this.app.fileManager.processFrontMatter(f, (m) => { this.writeProp(m, fd, val); })),
         fd.kind === 'text' ? () => this.askText(fd.name, text, (val) => this.app.fileManager.processFrontMatter(f, (m) => { m[L.propKey(fd.name)] = val || null; })) : null);
     }
+  }
+  // A picked value into a note's property: a link joins the links there (a list once there are two), or comes off.
+  /** @param {Fm} m @param {BtField} fd @param {string | null} val */
+  writeProp(m, fd, val) {
+    const k = L.propKey(fd.name);
+    const v = fd.kind === 'link' ? L.pickLinks(L.propLinks(L.prop(m, fd.name)), val) : val;
+    if (v === null || (Array.isArray(v) && !v.length)) delete m[k];
+    else m[k] = Array.isArray(v) && v.length === 1 && !Array.isArray(m[k]) ? v[0] : v;
   }
   // A task's Status, Due and Project rows (criterion 2), written through the task engine like every other task change.
   /** @param {HTMLElement} el @param {TFile} f @param {Fm} fm */
@@ -345,7 +437,7 @@ class Bullets {
   row(el, name, value, onPick, onEdit) {
     const r = el.createDiv({ cls: 'lw-bt-row' });
     r.createSpan({ cls: 'lw-bt-name', text: name });
-    const v = r.createSpan({ cls: value ? 'lw-bt-value' : 'lw-bt-value is-empty', text: value || 'Empty' });
+    const v = r.createSpan({ cls: value ? 'lw-bt-value' : 'lw-bt-value is-empty', text: value || 'Add…' });
     const act = onPick || onEdit;
     if (!act) return;
     v.addClass('is-button');
@@ -367,7 +459,14 @@ class Bullets {
       m.addItem((it) => it.setTitle('Clear').setIcon('x').onClick(() => done(null)));
       if (e && typeof e.clientX === 'number' && (e.clientX || e.clientY)) m.showAtMouseEvent(e); else m.showAtPosition({ x: 100, y: 100 });
     } else if (fd.kind === 'date') new DateModal(this.app, fd.name, done).open();
-    else if (fd.kind === 'link') new NotePickModal(this.app, (f) => done(f ? `[[${this.app.metadataCache.fileToLinktext(f, '', true)}]]` : null)).open();
+    else if (fd.kind === 'link') {
+      /** @param {TFile} f */
+      const put = (f) => done(`[[${this.app.metadataCache.fileToLinktext(f, '', true)}]]`);
+      // "Link to: <type>" (criterion 18): only that type's notes, with "Add ... as a new <type>".
+      const to = fd.to ? L.typeFor(this.types(), fd.to) : null;
+      if (to && to !== L.TASK && to.where === 'folder') new TypePickModal(this, to, put).open();
+      else new NotePickModal(this.app, put).open();
+    }
   }
   /** @param {string} name @param {string} value @param {(v: string) => unknown} done */
   askText(name, value, done) { new TextModal(this.app, name, value, done).open(); }
@@ -383,15 +482,22 @@ class Bullets {
       // shortcut: a plain #task line is its paragraph; only a paragraph's last line counts, as with a bullet's.
       const li = /** @type {HTMLElement | null} */ (a.closest('li') || (type === L.TASK ? a.closest('p') : null));
       if (!li || !type || !this.lastInLine(a, li)) continue;
-      a.addClass('lw-bt-tag');
-      a.style.setProperty('--lw-bt-c', colorOf(type));
+      // The type's name small and grey at the line's right, its icon at the left (criterion 16); the note keeps #Type.
+      a.addClass('lw-bt-type');
+      // Shown by CSS: Obsidian searches for the link's own text when it is clicked, so "#movie" must stay.
+      a.dataset.lwType = shownName(type);
       li.addClass('lw-bt-li');
       li.style.setProperty('--lw-bt-c', colorOf(type));
+      if (li.tagName === 'LI') {
+        const first = Array.from(li.childNodes).find((n) => !(n instanceof HTMLElement && (n.matches('.list-collapse-indicator, .list-bullet, input'))));
+        li.insertBefore(iconBox(createSpan(), type), first || null);
+      }
       if (type === L.TASK || type.where === 'folder') {
         const own = Array.from(li.querySelectorAll('a.internal-link')).filter((x) => (x.closest('li') || x.closest('p')) === li);
         // A paragraph can hold several lines: its link is the last one before the tag.
-        const link = li.tagName === 'P' ? own.filter((x) => x.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING).pop() : own[0];
-        const dest = link ? this.app.metadataCache.getFirstLinkpathDest((link.getAttribute('data-href') || '').split('#')[0], src) : null;
+        const mine = li.tagName === 'P' ? own.filter((x) => x.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING) : own;
+        const dests = mine.map((x) => this.app.metadataCache.getFirstLinkpathDest((x.getAttribute('data-href') || '').split('#')[0], src));
+        const dest = type === L.TASK ? (li.tagName === 'P' ? dests[dests.length - 1] : dests[0]) || null : this.pickDest(dests, type);
         if (dest && (type === L.TASK ? this.isTaskNote(dest) : true)) { const sub = li.querySelector(':scope > ul, :scope > ol'); const rows = this.rowsEl(dest.path, type); if (sub) sub.before(rows); else li.append(rows); }
       } else this.fieldItems(li, type, el, ctx);
     }
@@ -428,7 +534,7 @@ class Bullets {
       const label = createSpan({ cls: 'lw-bt-name', text: m[1].trim() });
       item.insertBefore(label, first);
       const hasValue = Array.from(item.childNodes).some((n) => n !== label && !(n.nodeType === 1 && /^(UL|OL)$/.test(/** @type {Element} */ (n).tagName)) && (n.textContent || '').trim());
-      if (!hasValue) label.after(createSpan({ cls: 'lw-bt-value is-empty', text: 'Empty' }));
+      if (!hasValue) label.after(createSpan({ cls: 'lw-bt-value is-empty', text: 'Add…' }));
       if (!fd || fd.kind === 'text') continue;
       const caret = createSpan({ cls: 'lw-bt-caret is-button', attr: { role: 'button', tabindex: '0', 'aria-label': `Pick ${fd.name}` } });
       setIcon(caret, 'chevron-down');
@@ -439,13 +545,13 @@ class Bullets {
         const info = ctx.getSectionInfo(el);
         const rel = Number(item.getAttribute('data-line'));
         const line = info && Number.isFinite(rel) ? info.lineStart + rel : -1;
-        this.pickValue(e, fd, (val) => this.writeField(ctx.sourcePath, line, fd.name, val));
+        this.pickValue(e, fd, (val) => this.writeField(ctx.sourcePath, line, fd.name, val, fd.kind === 'link'));
       });
     }
   }
   // Reading view: the value of the field line `line` (found by its name, near that line if it moved) is set.
-  /** @param {string} path @param {number} line @param {string} name @param {string | null} val */
-  async writeField(path, line, name, val) {
+  /** @param {string} path @param {number} line @param {string} name @param {string | null} val @param {boolean} [link] a link joins those already there */
+  async writeField(path, line, name, val, link) {
     const f = this.app.vault.getAbstractFileByPath(path);
     if (!(f instanceof TFile)) return;
     let done = false;
@@ -455,7 +561,7 @@ class Bullets {
       const at = ok(line) ? line : -1;
       if (at < 0) return text;
       const fl = /** @type {NonNullable<ReturnType<typeof L.fieldLine>>} */ (ok(at));
-      lines[at] = `${lines[at].slice(0, fl.valueAt).replace(/:: ?$/, ':: ')}${val || ''}`;
+      lines[at] = `${lines[at].slice(0, fl.valueAt).replace(/:: ?$/, ':: ')}${link ? L.addLink(fl.value, val) : val || ''}`;
       done = true;
       return lines.join('\n');
     });
@@ -466,6 +572,24 @@ class Bullets {
     a.addClass('lw-bt-person');
     a.dataset.path = f.path;
     a.prepend(createSpan({ cls: 'lw-bt-badge', text: L.initials(a.textContent || f.basename) }));
+  }
+  // A link field's value as chips (criterion 17): each [[link]] with its type's icon (a person's initials), other text as it is.
+  /** @param {HTMLElement} el @param {string} value @param {string} path */
+  linkChips(el, value, path) {
+    let at = 0;
+    for (const m of linksIn(value)) {
+      const before = value.slice(at, m.from).replace(/^[\s,]+|[\s,]+$/g, '');
+      if (before) el.createSpan({ cls: 'lw-bt-value', text: before });
+      at = m.to;
+      const f = this.app.metadataCache.getFirstLinkpathDest(m.linkpath, path);
+      const chip = el.createSpan({ cls: 'lw-bt-chip' });
+      const t = this.folderTypeOf(f);
+      const shown = m.alias || (f ? f.basename : baseName(m.linkpath));
+      if (t && low(t.name) === 'person') { chip.addClass('lw-bt-person'); chip.style.setProperty('--lw-bt-c', colorOf(t)); chip.createSpan({ cls: 'lw-bt-badge', text: L.initials(shown) }); } else iconBox(chip, t || 'note');
+      chip.appendText(shown);
+    }
+    const rest = value.slice(at).replace(/^[\s,]+|[\s,]+$/g, '');
+    if (rest) el.createSpan({ cls: 'lw-bt-value', text: L.plain(rest) });
   }
 
   /* ---- live preview ------------------------------------------------------------------------------------ */
@@ -504,18 +628,67 @@ class Bullets {
         return el;
       }
     }
-    // The type tag as one pill; clicking it shows the raw #tag to edit.
-    class Pill extends WidgetType {
-      /** @param {string} text @param {string} style @param {number} pos */
-      constructor(text, style, pos) { super(); this.text = text; this.style = style; this.pos = pos; }
+    // The type tag as its name, small and grey at the line's right (criterion 16); clicking it shows the raw #tag.
+    class TypeName extends WidgetType {
+      /** @param {string} text @param {number} pos */
+      constructor(text, pos) { super(); this.text = text; this.pos = pos; }
       /** @param {WidgetType} o */
-      eq(o) { return o instanceof Pill && o.text === this.text && o.style === this.style && o.pos === this.pos; }
+      eq(o) { return o instanceof TypeName && o.text === this.text && o.pos === this.pos; }
       /** @param {import('@codemirror/view').EditorView} view */
       toDOM(view) {
-        const el = createSpan({ cls: 'lw-bt-tag', text: this.text, attr: { style: this.style } });
+        const el = createSpan({ cls: 'lw-bt-type', text: this.text });
         el.addEventListener('mousedown', (e) => { e.preventDefault(); view.dispatch({ selection: { anchor: this.pos } }); view.focus(); });
         return el;
       }
+    }
+    // The type's icon at the start of the typed line's words (criterion 16).
+    class Icon extends WidgetType {
+      /** @param {BtType | 'task'} type */
+      constructor(type) { super(); this.type = type; }
+      /** @param {WidgetType} o */
+      eq(o) { return o instanceof Icon && L.iconOf(o.type) === L.iconOf(this.type) && colorOf(o.type) === colorOf(this.type); }
+      toDOM() { return iconBox(createSpan(), this.type); }
+    }
+    // A kept-in-note type's field lines as one compact grey row (criterion 17). Clicking a field opens its
+    // picker, or for a text field shows the raw lines to type in.
+    const linkChips = this.linkChips.bind(this);
+    class FieldRow extends WidgetType {
+      /** @param {BtType} type @param {{ name: string, value: string, line: number }[]} rows @param {string} path */
+      constructor(type, rows, path) { super(); this.type = type; this.rows = rows; this.path = path; this.k = JSON.stringify([type, rows, path]); }
+      /** @param {WidgetType} o */
+      eq(o) { return o instanceof FieldRow && o.k === this.k; }
+      /** @param {import('@codemirror/view').EditorView} view */
+      toDOM(view) {
+        const el = createDiv({ cls: 'lw-bt-fields' });
+        for (const r of this.rows) {
+          const fd = this.type.fields.find((x) => low(x.name) === low(r.name)) || { name: r.name, kind: /** @type {const} */ ('text') };
+          const f = el.createSpan({ cls: 'lw-bt-field is-button', attr: { role: 'button', tabindex: '0', 'aria-label': `Change ${r.name}` } });
+          f.createSpan({ cls: 'lw-bt-fname', text: r.name });
+          if (!r.value) f.createSpan({ cls: 'lw-bt-value is-empty', text: 'Add…' });
+          else if (fd.kind === 'link') linkChips(f, r.value, this.path);
+          else f.createSpan({ cls: 'lw-bt-value', text: L.plain(r.value) });
+          const lineNo = r.line;
+          /** @param {Event} e */
+          const go = (e) => {
+            e.preventDefault(); e.stopPropagation();
+            if (lineNo > view.state.doc.lines) return;
+            const ln = view.state.doc.line(lineNo);
+            const fl = L.fieldLine(ln.text);
+            if (!fl || low(fl.name) !== low(r.name)) return;
+            if (fd.kind === 'text') { view.dispatch({ selection: { anchor: ln.from + fl.valueAt } }); view.focus(); return; }
+            pickValue(/** @type {MouseEvent} */ (e), fd, (val) => {
+              const now = lineNo <= view.state.doc.lines ? view.state.doc.line(lineNo) : null;
+              const fl2 = now ? L.fieldLine(now.text) : null;
+              if (now && fl2 && low(fl2.name) === low(r.name)) view.dispatch({ changes: { from: now.from + fl2.valueAt, to: now.to, insert: fd.kind === 'link' ? L.addLink(fl2.value, val) : val || '' } });
+            });
+          };
+          f.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+          f.addEventListener('click', go);
+          f.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') go(e); });
+        }
+        return el;
+      }
+      ignoreEvent() { return true; }
     }
     class Caret extends WidgetType {
       /** @param {BtField} fd @param {number} line @param {boolean} empty */
@@ -525,7 +698,7 @@ class Bullets {
       /** @param {import('@codemirror/view').EditorView} view */
       toDOM(view) {
         const el = createSpan({ cls: 'lw-bt-tail' });
-        if (this.empty) el.createSpan({ cls: 'lw-bt-value is-empty', text: 'Empty' });
+        if (this.empty) el.createSpan({ cls: 'lw-bt-value is-empty', text: 'Add…' });
         if (this.fd.kind === 'text') return el;
         const c = el.createSpan({ cls: 'lw-bt-caret is-button', attr: { role: 'button', tabindex: '0', 'aria-label': `Pick ${this.fd.name}` } });
         setIcon(c, 'chevron-down');
@@ -539,7 +712,7 @@ class Bullets {
             const fl = L.fieldLine(ln.text);
             if (!fl || low(fl.name) !== low(this.fd.name)) return;
             // Through the editor, so it is one Cmd+Z (criterion 4).
-            view.dispatch({ changes: { from: ln.from + fl.valueAt, to: ln.to, insert: val || '' } });
+            view.dispatch({ changes: { from: ln.from + fl.valueAt, to: ln.to, insert: this.fd.kind === 'link' ? L.addLink(fl.value, val) : val || '' } });
           });
         });
         return el;
@@ -588,10 +761,11 @@ class Bullets {
         const style = `--lw-bt-c: ${colorOf(type)}`;
         out.push({ from: ln.from, to: ln.from, d: Decoration.line({ class: 'lw-bt-line', attributes: { style } }), line: true });
         const tf = ln.from + t.at, tt = ln.from + t.end;
-        if (!touched(tf, tt)) out.push({ from: tf, to: tt, d: Decoration.replace({ widget: new Pill(ln.text.slice(t.at, t.end), style, tt) }) });
+        const words = (L.listLine(ln.text) || L.anyLine(ln.text)).textAt;
+        out.push({ from: ln.from + words, to: ln.from + words, d: Decoration.widget({ widget: new Icon(type), side: -1 }) });
+        if (!touched(tf, tt)) out.push({ from: tf, to: tt, d: Decoration.replace({ widget: new TypeName(shownName(type), tt) }) });
         if (type === L.TASK || type.where === 'folder') {
-          const m = linksIn(ln.text)[0];
-          const f = m ? this.app.metadataCache.getFirstLinkpathDest(m.linkpath, file.path) : null;
+          const f = this.ownDest(ln.text, type, file.path);
           if (f && (type === L.TASK ? this.isTaskNote(f) : true)) {
             const fm = (this.app.metadataCache.getFileCache(f) || {}).frontmatter || {};
             out.push({ from: ln.to, to: ln.to, d: Decoration.widget({ widget: new Rows(f.path, type, JSON.stringify([f.path, nameOf(type), fm, type === L.TASK ? null : type])), side: 1 }) });
@@ -600,7 +774,15 @@ class Bullets {
         }
         const lines = [];
         for (let k = n; k <= Math.min(doc.lines, n + 60); k++) lines.push(doc.line(k).text);
-        for (const fl of L.fieldsUnder(lines, 0)) {
+        const under = L.fieldsUnder(lines, 0);
+        // Away from the cursor, the field lines fold into one row at the end of the typed line (criterion 17);
+        // on the line or its fields, they show as raw lines to type in.
+        if (under.length && L.foldable(lines, 0) && !touched(ln.from, doc.line(n + under[under.length - 1].line).to)) {
+          out.push({ from: ln.to, to: ln.to, d: Decoration.widget({ widget: new FieldRow(type, under.map((fl) => ({ name: fl.name, value: fl.value, line: n + fl.line })), file.path), side: 2 }) });
+          for (const fl of under) out.push({ from: doc.line(n + fl.line).from, to: doc.line(n + fl.line).from, d: Decoration.line({ class: 'lw-bt-folded' }), line: true });
+          continue;
+        }
+        for (const fl of under) {
           const fd = type.fields.find((x) => low(x.name) === low(fl.name));
           const row = doc.line(n + fl.line);
           out.push({ from: row.from, to: row.from, d: Decoration.line({ class: 'lw-bt-fieldline' }), line: true });
@@ -635,6 +817,28 @@ class Bullets {
     }, { decorations: (v) => v.decorations }));
   }
 
+  // "Add the suggested types" (criteria 8, 20): the missing ones go at the end, each own-note type with the
+  // folder found for it (Project: the Projects folder LifeWorld uses). Returns the names added, '' for none.
+  async addSuggested() {
+    const have = this.types();
+    /** @type {BtType[]} */
+    const add = [];
+    // Checked against those added so far too, so two new types never get the same folder (as firstTypes).
+    for (const t of L.withSuggested(have).slice(have.length)) add.push(t.where !== 'folder' ? t : { ...t, folder: low(t.name) === 'project' ? vaultFolders.projects : matchingFolder(this.app, t, [...have, ...add]) });
+    if (add.length) await this.saveTypes([...have, ...add]);
+    return add.map((t) => t.name).join(', ');
+  }
+
+  // The first time typed bullets are turned on (criterion 8): every starter type, each own-note one with the
+  // folder found for it (Project: the Projects folder LifeWorld uses), so link fields fill in from the start.
+  /** @returns {BtType[]} */
+  firstTypes() {
+    /** @type {BtType[]} */
+    const out = [];
+    for (const t of L.starterTypes()) out.push(t.where !== 'folder' ? t : { ...t, folder: low(t.name) === 'project' ? vaultFolders.projects : matchingFolder(this.app, t, out) });
+    return out;
+  }
+
   /* ---- settings rows (criterion 1, 6) ------------------------------------------------------------------- */
   /** @param {() => void} redraw @returns {Group} */
   settingsGroup(redraw) {
@@ -643,7 +847,7 @@ class Bullets {
     const summary = (t) => {
       const where = t.where === 'folder' ? `Own note in ${t.folder || 'a folder you pick the first time'}` : 'Kept in the note';
       const also = t.aliases.length ? ` · also called ${t.aliases.join(', ')}` : '';
-      const fields = t.fields.length ? ` · ${t.fields.map((f) => `${f.name} (${L.KIND_NAMES[f.kind]}${f.kind === 'choice' && f.options && f.options.length ? `: ${f.options.join(', ')}` : ''})`).join(', ')}` : ' · no fields yet';
+      const fields = t.fields.length ? ` · ${t.fields.map((f) => `${f.name} (${f.kind === 'link' && f.to ? `Link to ${f.to}` : L.KIND_NAMES[f.kind]}${f.kind === 'choice' && f.options && f.options.length ? `: ${f.options.join(', ')}` : ''})`).join(', ')}` : ' · no fields yet';
       return `${where}${also}${fields}`;
     };
     /** @type {Row[]} */
@@ -657,14 +861,18 @@ class Bullets {
           redraw();
         })) })),
       { name: 'Add a type', render: (s) => s.addButton((b) => b.setButtonText('Add a type').onClick(() => new TypeModal(this, { onDone: () => redraw() }).open())) },
+      { name: 'Suggested types', desc: 'Adds Meeting and Journal (fields in the note), and Project, Goal, Habit, Topic, Video, Source and Company, each with its own folder. Types you already have stay as they are.',
+        render: (s) => s.addButton((b) => b.setButtonText('Add the suggested types').onClick(() => {
+          this.addSuggested().then((names) => { new Notice(names ? `Added ${names}.` : 'You already have every suggested type.'); redraw(); }, (e) => console.error('[LifeWorld] suggested types', e));
+        })) },
       { name: 'Tana-style outline look', desc: "Round dots, a ring on folded bullets, and thin lines down to each bullet's children, in every note.",
         render: (s) => s.addToggle((t) => t.setValue(this.outlineOn()).onChange((v) => { this.save({ outline: v }).catch((e) => console.error('[LifeWorld] outline switch', e)); })) },
     ];
-    const sw = /** @type {Row} */ ({ name: 'Typed bullets', desc: 'Give bullets a type with # (task, Person, Decision and your own), link people with @, and show live lists. Off: LifeWorld leaves your bullets as they are.',
-      render: (s) => s.addToggle((t) => t.setValue(this.on()).onChange((v) => { this.save({ on: v }).then(() => redraw(), (e) => console.error('[LifeWorld] typed bullets switch', e)); })) });
+    const sw = /** @type {Row} */ ({ name: 'Typed bullets', desc: 'Give lines a type with # (task, Person, Meeting and your own), link notes with @, and show live lists. Off: LifeWorld leaves your bullets as they are.',
+      render: (s) => s.addToggle((t) => t.setValue(this.on()).onChange((v) => { this.save(v && this.saved().on === undefined && !Array.isArray(this.saved().types) ? { on: v, types: L.cleanTypes(this.firstTypes()) } : { on: v }).then(() => redraw(), (e) => console.error('[LifeWorld] typed bullets switch', e)); })) });
     return { type: 'group', heading: 'Bullet types', items: this.on() ? [
       sw,
-      { name: 'Bullet types', searchable: false, desc: 'Type # on any bullet to give it one of these types. Its fields appear under it.' },
+      { name: 'Bullet types', searchable: false, desc: 'Type # at the end of a line to give it one of these types. Its fields appear under it. Types kept in their own folder are also in the @ menu.' },
       ...items,
     ] : [sw] };
   }
@@ -674,16 +882,20 @@ class Bullets {
 /** @extends {EditorSuggest<BtChoice>} */
 class TagSuggest extends EditorSuggest {
   /** @param {Bullets} b */
-  constructor(b) { super(b.app); this.b = b; this.limit = 20; this.taskOnly = false; }
+  constructor(b) {
+    super(b.app); this.b = b; this.limit = 20; this.taskOnly = false; this.plain = false;
+    this.setInstructions([{ command: '↑↓', purpose: 'choose' }, { command: '↵', purpose: 'turn into it' }, { command: 'esc', purpose: 'keep the text' }]);
+  }
   /** @param {import('obsidian').EditorPosition} cursor @param {import('obsidian').Editor} editor @param {TFile | null} file */
   onTrigger(cursor, editor, file) {
     if (!file || !this.b.on()) return null;
     const line = editor.getLine(cursor.line);
     const m = /(^|\s)#([\p{L}\p{N}_-]*)$/u.exec(line.slice(0, cursor.ch));
-    if (!m || this.b.inFence(editor, cursor.line)) return null;
-    const l = L.listLine(line);
-    // Types go at a bullet's end; elsewhere only task (criterion 13), from "#tas" on, so other tags keep Obsidian's box.
-    this.taskOnly = !l || cursor.ch - m[2].length - 1 < l.textAt || !!line.slice(cursor.ch).trim();
+    if (!m || this.b.inFence(editor, cursor.line) || this.b.inProperties(editor, cursor.line)) return null;
+    // Types go at the end of a bullet or plain line (criterion 15); elsewhere only task (criterion 13), from
+    // "#tas" on, so other tags, headings and quotes keep Obsidian's own behaviour.
+    this.taskOnly = !L.typesFit(line, cursor.ch - m[2].length - 1, cursor.ch);
+    this.plain = !L.listLine(line);
     if (this.taskOnly && (m[2].length < 3 || !L.TASK.startsWith(m[2].toLowerCase()))) return null;
     // A tag already in the vault that is no type stays with Obsidian's own tag box (#new, #real-estate).
     if (m[2] && !L.menuFor(this.b.types(), m[2]).some((c) => c.kind === 'type' && !c.near)) {
@@ -691,18 +903,21 @@ class TagSuggest extends EditorSuggest {
       const tags = this.app.metadataCache.getTags ? Object.keys(this.app.metadataCache.getTags()) : [];
       if (tags.some((t) => t.toLowerCase().startsWith(q))) return null;
     }
+    // Nothing to offer (a new tag on a plain line): Obsidian's own tag box stays.
+    if (!this.taskOnly && this.plain && !L.menuFor(this.b.types(), m[2]).some((c) => c.kind !== 'create')) return null;
     return { start: { line: cursor.line, ch: cursor.ch - m[2].length - 1 }, end: cursor, query: m[2] };
   }
   /** @param {import('obsidian').EditorSuggestContext} ctx */
-  getSuggestions(ctx) { return this.taskOnly ? [{ kind: 'type', type: L.TASK }] : L.menuFor(this.b.types(), ctx.query); }
+  // A plain line offers no Create row, so a new ordinary tag at a paragraph's end is left to Obsidian.
+  getSuggestions(ctx) { return this.taskOnly ? [{ kind: 'type', type: L.TASK }] : L.menuFor(this.b.types(), ctx.query).filter((c) => !this.plain || c.kind !== 'create'); }
   /** @param {BtChoice} c @param {HTMLElement} el */
   renderSuggestion(c, el) {
     el.addClass('lw-bt-suggest');
     if (c.kind === 'create') { el.createSpan({ cls: 'lw-bt-create', text: `Create type "${c.name}"` }); return; }
     const t = c.type;
-    const pill = el.createSpan({ cls: 'lw-bt-tag', text: nameOf(t) });
-    pill.style.setProperty('--lw-bt-c', colorOf(t));
-    const hint = c.alias ? `also called ${c.alias}` : c.near ? 'did you mean?' : t === L.TASK ? 'makes a task' : t.fields.map((f) => f.name).join(', ');
+    iconBox(el, t);
+    el.createSpan({ cls: 'lw-bt-sname', text: shownName(t) });
+    const hint = c.alias ? `also called ${c.alias}` : c.near ? 'did you mean?' : '';
     if (hint) el.createSpan({ cls: 'lw-bt-hint', text: hint });
   }
   /** @param {BtChoice} c */
@@ -715,82 +930,136 @@ class TagSuggest extends EditorSuggest {
   }
 }
 
-/* ---- the @ menu: people (criterion 12) ------------------------------------------------------------------- */
-/** @typedef {{ kind: 'person', name: string, aliases: string[], f: TFile } | { kind: 'new', name: string } | { kind: 'setup' }} AtChoice */
+/* ---- the @ menu: every own-note type, then Note (at-menu-types criteria 1-11) ----------------------------- */
+/** @typedef {{ kind: 'note', name: string, aliases: string[], f: TFile, type: BtType | 'note' }} NoteRow */
+/** @typedef {{ kind: 'type', type: BtType | 'note' } | NoteRow | { kind: 'new', name: string, type: BtType } | { kind: 'setup', type: BtType }} AtChoice */
 /** @extends {EditorSuggest<AtChoice>} */
-class PersonSuggest extends EditorSuggest {
+class AtSuggest extends EditorSuggest {
   /** @param {Bullets} b */
-  constructor(b) { super(b.app); this.b = b; this.limit = 20; }
-  person() { return this.b.types().find((t) => t.where === 'folder' && low(t.name) === 'person') || null; }
+  constructor(b) {
+    super(b.app); this.b = b; this.limit = 30;
+    /** Folders found for types with none set, for this one @; saved once a note from one is linked. @type {Map<string, string>} */
+    this.found = new Map();
+    this.at = '';
+    this.setInstructions([{ command: '↑↓', purpose: 'choose' }, { command: '↵', purpose: 'link or create' }, { command: 'tab', purpose: 'complete' }, { command: 'esc', purpose: 'keep the @' }]);
+    // Tab picks the row like Enter; → opens a type (criterion 2) and elsewhere moves the cursor as usual.
+    /** @param {KeyboardEvent} e @param {boolean} any */
+    const use = (e, any) => {
+      const s = this.suggestions;
+      const c = s && s.values[s.selectedItem];
+      if (!s || !c || (!any && c.kind !== 'type')) return true;
+      s.useSelectedItem(e);
+      return false;
+    };
+    this.scope.register([], 'Tab', (e) => use(e, true));
+    this.scope.register([], 'ArrowRight', (e) => use(e, false));
+  }
+  // The types the menu lists (criterion 1): own-note types in settings order, then Note.
+  /** @returns {(BtType | 'note')[]} */
+  listed() { return [...this.b.types().filter((t) => t.where === 'folder'), /** @type {'note'} */ ('note')]; }
   /** @param {import('obsidian').EditorPosition} cursor @param {import('obsidian').Editor} editor @param {TFile | null} file */
   onTrigger(cursor, editor, file) {
-    if (!file || !this.b.on() || !this.person()) return null;
-    // After a space or at the line's start only, so an email address opens nothing.
-    const m = /(^|\s)@([\p{L}\p{N}_.'-]*)$/u.exec(editor.getLine(cursor.line).slice(0, cursor.ch));
+    if (!file || !this.b.on()) return null;
+    // After a space or at the line's start only, so an email address opens nothing; "@ " is plain text.
+    // Spaces are allowed: note names have them; a search that stops matching closes the menu (getSuggestions).
+    const m = /(^|\s)@(?!\s)([\p{L}\p{N}_.' -]*(?:\/[^\n[\]|#^@]*)?)$/u.exec(editor.getLine(cursor.line).slice(0, cursor.ch));
     return m && !this.b.inFence(editor, cursor.line) ? { start: { line: cursor.line, ch: cursor.ch - m[2].length - 1 }, end: cursor, query: m[2] } : null;
+  }
+  // The type with its folder: the saved one, else one found by name for this @ (criterion 6); null when none.
+  /** @param {BtType} t @param {import('obsidian').EditorSuggestContext} ctx @returns {BtType | null} */
+  withFolder(t, ctx) {
+    if (t.folder) return t;
+    const at = `${ctx.file && ctx.file.path}:${ctx.start.line}:${ctx.start.ch}`;
+    if (this.at !== at) { this.at = at; this.found = new Map(); }
+    if (!this.found.has(t.name)) this.found.set(t.name, matchingFolder(this.app, t, this.b.types()));
+    const folder = this.found.get(t.name);
+    return folder ? { ...t, folder } : null;
   }
   /** @param {import('obsidian').EditorSuggestContext} ctx @returns {AtChoice[]} */
   getSuggestions(ctx) {
-    let t = this.person();
-    if (!t) return [];
-    if (!t.folder) {
-      // Nothing found stays nothing found for this @: no new vault scan on every keystroke.
-      const at = `${ctx.file && ctx.file.path}:${ctx.start.line}:${ctx.start.ch}`;
-      const folder = this.missed === at ? '' : matchingFolder(this.app, t, this.b.types());
-      if (!folder) { this.missed = at; return [{ kind: 'setup' }]; }
-      // Saved at once in memory, so the next keystroke finds it set and this runs only once.
-      this.b.setFolder(t, folder).catch((e) => console.error('[LifeWorld] @ menu', e));
-      t = { ...t, folder };
+    const { type: picked, q } = L.atQuery(ctx.query);
+    const listed = this.listed();
+    const name = cleanName(q);
+    if (picked !== null) {
+      // "@goal/bu": that type's notes (criterion 2, 3), "Add bu as a new Goal" when none is called that (criterion 4).
+      const t = listed.find((x) => (x === 'note' ? low(picked) === 'note' : [x.name, ...x.aliases].some((n) => low(n) === low(picked))));
+      if (!t) return [];
+      // shortcut: Note reads every note's aliases on each key; fine for vaults of a few thousand notes.
+      if (t === 'note') return L.peopleFor(this.app.vault.getMarkdownFiles().map((f) => /** @type {NoteRow} */ ({ kind: 'note', name: f.basename, aliases: this.b.aliasesOf(f), f, type: 'note' })), q.trim()).slice(0, this.limit);
+      const ft = this.withFolder(t, ctx);
+      if (!ft) return [{ kind: 'setup', type: t }];
+      // Trimmed: a stray space after a whole name must not hide it and offer it as new.
+      const hits = L.peopleFor(this.b.notesIn(ft), q.trim()).slice(0, this.limit - 1);
+      // Three spaces in and nothing found: the @ was text after all ("@goal/ and then a sentence"), so it closes.
+      if (!hits.length && (q.match(/\s/g) || []).length >= 3) return [];
+      return name && !hits.some((h) => [h.name, ...h.aliases].some((n) => low(n) === low(name))) ? [...hits, { kind: 'new', name, type: ft }] : hits;
     }
-    const people = this.app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(`${t.folder}/`))
-      .map((f) => /** @type {AtChoice} */ ({ kind: 'person', name: f.basename, aliases: this.b.aliasesOf(f), f }));
-    const hits = L.peopleFor(/** @type {{ kind: 'person', name: string, aliases: string[], f: TFile }[]} */ (people), ctx.query);
-    const name = ctx.query.replace(/[\\/:*?"<>|#^[\]]/g, '').trim();
-    return hits.length || !name ? hits : [{ kind: 'new', name }];
+    // "@": the type list. "@pa": types starting with it, then the notes of every listed type (criterion 5).
+    /** @type {AtChoice[]} */
+    const types = listed.filter((x) => low(shownName(x)).startsWith(low(q))).map((type) => ({ kind: 'type', type }));
+    if (!q) return types;
+    const own = /** @type {BtType[]} */ (listed.filter((x) => x !== 'note'));
+    const hits = L.peopleFor(own.flatMap((x) => { const ft = this.withFolder(x, ctx); return ft ? this.b.notesIn(ft) : []; }), q);
+    /** @type {AtChoice[]} */
+    // After a space with nothing found, the @ was just text ("@noon today"): the menu closes.
+    if (!hits.length && /\s/.test(q)) return [];
+    const add = hits.length || types.length || !name ? [] : own.map((x) => ({ kind: 'new', name, type: this.withFolder(x, ctx) || x }));
+    return [...types, ...hits, ...add].slice(0, this.limit);
   }
   /** @param {AtChoice} c @param {HTMLElement} el */
   renderSuggestion(c, el) {
     el.addClass('lw-bt-suggest');
-    if (c.kind === 'setup') { el.createSpan({ cls: 'lw-bt-create', text: 'Choose where people\'s notes are' }); return; }
-    if (c.kind === 'new') { el.createSpan({ cls: 'lw-bt-create', text: `Add ${c.name} as a new person` }); return; }
-    const pill = el.createSpan({ cls: 'lw-bt-person' });
-    const t = this.person();
-    if (t) pill.style.setProperty('--lw-bt-c', colorOf(t));
-    pill.createSpan({ cls: 'lw-bt-badge', text: L.initials(c.name) });
-    pill.appendText(c.name);
-    const q = low(this.context ? this.context.query : '');
-    const alias = q && !low(c.name).includes(q) ? c.aliases.find((a) => low(a).includes(q)) : '';
+    if (c.kind === 'setup') { iconBox(el, c.type, 'folder-search'); el.createSpan({ cls: 'lw-bt-sname lw-bt-create', text: `Choose where ${c.type.name} notes are` }); return; }
+    if (c.kind === 'new') { iconBox(el, c.type, 'plus'); el.createSpan({ cls: 'lw-bt-sname lw-bt-create', text: `Add ${c.name} as a new ${c.type.name}` }); return; }
+    if (c.kind === 'type') { iconBox(el, c.type); el.createSpan({ cls: 'lw-bt-sname', text: shownName(c.type) }); el.createSpan({ cls: 'lw-bt-more', text: '›' }); return; }
+    // People keep their round initials badge (criterion 11); other notes show their type's icon.
+    if (c.type !== 'note' && low(c.type.name) === 'person') {
+      const pill = el.createSpan({ cls: 'lw-bt-person lw-bt-sname' });
+      pill.style.setProperty('--lw-bt-c', colorOf(c.type));
+      pill.createSpan({ cls: 'lw-bt-badge', text: L.initials(c.name) });
+      pill.appendText(c.name);
+    } else { iconBox(el, c.type); el.createSpan({ cls: 'lw-bt-sname', text: c.name }); }
+    const { type: picked, q } = L.atQuery(this.context ? this.context.query : '');
+    const alias = q && !low(c.name).includes(low(q)) ? c.aliases.find((a) => low(a).includes(low(q))) : '';
     if (alias) el.createSpan({ cls: 'lw-bt-hint', text: `also called ${alias}` });
+    if (picked === null) el.createSpan({ cls: 'lw-bt-label', text: shownName(c.type) });
   }
   /** @param {AtChoice} c */
   selectSuggestion(c) {
     const ctx = this.context;
     if (!ctx || !ctx.file) return;
     const { editor, file, start, end } = ctx;
+    if (c.kind === 'type') {
+      // "@Goal/" and the menu shows that type's notes (criterion 2).
+      const text = `@${shownName(c.type)}/`;
+      editor.transaction({ changes: [{ from: start, to: end, text }], selection: { from: { line: start.line, ch: start.ch + text.length } } });
+      window.setTimeout(() => { if (this.trigger) this.trigger(editor, file, true); }, 0);
+      return;
+    }
     this.close();
-    const t = this.person();
-    if (!t) return;
     const put = (/** @type {TFile} */ f) => {
       const text = `[[${this.app.metadataCache.fileToLinktext(f, file.path, true)}]]`;
       // Only if the @word is still there (a box may have been open meanwhile).
       if (editor.getRange(start, end) !== `@${ctx.query}`) { new Notice(`${f.basename} was not linked: the line changed meanwhile.`); return; }
       editor.transaction({ changes: [{ from: start, to: end, text }], selection: { from: { line: start.line, ch: start.ch + text.length } } });
     };
-    if (c.kind === 'person') { put(c.f); return; }
+    if (c.kind === 'note') { put(c.f); this.b.keepFolder(c.type); return; }
+    const t = c.type;
     if (c.kind === 'setup') {
-      askFolder(this.app, t, 'Where are people\'s notes?', this.b.types()).then((folder) => folder && this.b.setFolder(t, folder)).catch((e) => console.error('[LifeWorld] @ menu', e));
+      askFolder(this.app, t, `Where are ${t.name} notes?`, this.b.types()).then((folder) => folder && this.b.setFolder(t, folder)).catch((e) => console.error('[LifeWorld] @ menu', e));
       return;
     }
     // A box first, so Enter after "@noon" never makes a note by itself, and the full name can be typed.
-    new TextModal(this.app, 'Add a new person', c.name, (v) => {
-      const name = v.replace(/[\\/:*?"<>|#^[\]]/g, '').trim();
+    new TextModal(this.app, `Add a new ${t.name}`, c.name, (v) => {
+      const name = cleanName(v);
       if (!name) return;
       this.b.ownNote(t, name).then((own) => {
         if (!own) return;
         put(own.f);
+        this.b.keepFolder(t);
         if (own.made) new Notice(`Made ${own.f.basename} in ${own.folder}.`);
       }).catch((e) => { console.error('[LifeWorld] @ menu', e); new Notice(`That did not work. ${e instanceof Error ? e.message : ''}`.trim()); });
-    }, undefined, 'Full name').open();
+    }, undefined, low(t.name) === 'person' ? 'Full name' : 'Name').open();
   }
 }
 
@@ -840,6 +1109,12 @@ class TypeModal extends Modal {
       const s = new Setting(el).addText((x) => x.setValue(f.name).setPlaceholder('Field name').onChange((v) => { f.name = v; }))
         .addDropdown((d) => { for (const k of L.KINDS) d.addOption(k, L.KIND_NAMES[k]); d.setValue(f.kind).onChange((v) => { f.kind = /** @type {BtField['kind']} */ (v); this.draw(); }); });
       if (f.kind === 'choice') s.addText((x) => x.setValue((f.options || []).join(', ')).setPlaceholder('Options, comma between').onChange((v) => { f.options = v.split(',').map((o) => o.trim()).filter(Boolean); }));
+      // "Link to: <type>" (criterion 18): its picker lists only that type's notes.
+      if (f.kind === 'link') s.addDropdown((d) => {
+        d.addOption('', 'Any note');
+        for (const x of this.b.types()) if (x.where === 'folder') d.addOption(x.name, `Link to: ${x.name}`);
+        d.setValue(f.to || '').onChange((v) => { if (v) f.to = v; else delete f.to; });
+      });
       s.addExtraButton((b) => b.setIcon('trash').setTooltip('Remove field').onClick(() => { t.fields.splice(i, 1); this.draw(); }));
     });
     new Setting(el).addButton((b) => b.setButtonText('Add a field').onClick(() => { t.fields.push({ name: '', kind: 'text' }); this.draw(); }));
@@ -854,7 +1129,8 @@ class TypeModal extends Modal {
         if (clash) { msg.setText(`${clash === L.TASK ? 'task' : clash.name} already uses that name.`); return; }
         if (t.where === 'folder' && !t.folder) { msg.setText('Pick the folder its notes go in.'); return; }
         const clean = L.cleanTypes([{ ...t, name }])[0];
-        const list = this.o.edit ? this.b.types().map((x) => (x.name === /** @type {BtType} */ (this.o.edit).name ? clean : x)) : [...this.b.types(), clean];
+        const old = this.o.edit ? this.o.edit.name : '';
+        const list = old ? L.renameLinks(this.b.types().map((x) => (x.name === old ? clean : x)), old, name) : [...this.b.types(), clean];
         await this.b.saveTypes(list);
         this.close();
         this.o.onDone(clean);
@@ -896,6 +1172,41 @@ class NotePickModal extends FuzzySuggestModal {
   getItemText(f) { return f.path.replace(/\.md$/i, ''); }
   /** @param {TFile} f */
   onChooseItem(f) { this.done(f); }
+}
+// A link field set to "Link to: <type>" (criterion 18): only that type's notes, and "Add <name> as a new <type>".
+/** @extends {SuggestModal<NoteRow | { kind: 'new', name: string }>} */
+class TypePickModal extends SuggestModal {
+  /** @param {Bullets} b @param {BtType} type @param {(f: TFile) => unknown} done */
+  constructor(b, type, done) {
+    super(b.app); this.b = b; this.done = done;
+    // Found once for this box when none is saved; making a note still asks if none was found.
+    this.type = type.folder ? type : { ...type, folder: matchingFolder(b.app, type, b.types()) };
+    this.setPlaceholder(`Add a ${type.name}`);
+  }
+  /** @param {string} q @returns {(NoteRow | { kind: 'new', name: string })[]} */
+  getSuggestions(q) {
+    const hits = L.peopleFor(this.b.notesIn(this.type), q.trim()).slice(0, 50);
+    const name = cleanName(q);
+    return name && !hits.some((h) => [h.name, ...h.aliases].some((n) => low(n) === low(name))) ? [...hits, { kind: 'new', name }] : hits;
+  }
+  /** @param {NoteRow | { kind: 'new', name: string }} c @param {HTMLElement} el */
+  renderSuggestion(c, el) {
+    el.addClass('lw-bt-suggest');
+    if (c.kind === 'new') { iconBox(el, this.type, 'plus'); el.createSpan({ cls: 'lw-bt-sname lw-bt-create', text: `Add ${c.name} as a new ${this.type.name}` }); return; }
+    iconBox(el, this.type);
+    el.createSpan({ cls: 'lw-bt-sname', text: c.name });
+    el.createSpan({ cls: 'lw-bt-label', text: this.type.name });
+  }
+  /** @param {NoteRow | { kind: 'new', name: string }} c */
+  onChooseSuggestion(c) {
+    if (c.kind === 'note') { this.done(c.f); this.b.keepFolder(this.type); return; }
+    this.b.ownNote(this.type, c.name).then((own) => {
+      if (!own) return;
+      this.done(own.f);
+      this.b.keepFolder(this.type);
+      if (own.made) new Notice(`Made ${own.f.basename} in ${own.folder}.`);
+    }).catch((e) => { console.error('[LifeWorld] link field', e); new Notice(`That did not work. ${e instanceof Error ? e.message : ''}`.trim()); });
+  }
 }
 class DateModal extends Modal {
   /** @param {import('obsidian').App} app @param {string} name @param {(v: string | null) => unknown} done */
@@ -972,10 +1283,9 @@ class LiveList extends MarkdownRenderChild {
         let fields = r.fields;
         let shown = r.text;
         if (q.type.where === 'folder') {
-          const m = linksIn(r.text)[0];
-          const dest = m ? mc.getFirstLinkpathDest(m.linkpath, f.path) : null;
+          const dest = this.b.ownDest(r.text, q.type, f.path);
           const fm = /** @type {Fm} */ (dest ? (mc.getFileCache(dest) || {}).frontmatter || {} : {});
-          fields = Object.fromEntries(q.type.fields.map((fd) => { const v = fm[L.propKey(fd.name)]; return [low(fd.name), v == null ? '' : Array.isArray(v) ? v.join(', ') : String(v)]; }));
+          fields = Object.fromEntries(q.type.fields.map((fd) => { const v = L.prop(fm, fd.name); return [low(fd.name), v == null ? '' : Array.isArray(v) ? v.join(', ') : String(v)]; }));
           if (dest) paths.add(dest.path);
         }
         shown = L.plain(shown);

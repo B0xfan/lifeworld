@@ -4,7 +4,7 @@
 // the same "Field:: value" form Dataview reads.
 'use strict';
 
-/** @typedef {{ name: string, kind: 'text' | 'date' | 'choice' | 'link', options?: string[], default?: string }} BtField */
+/** @typedef {{ name: string, kind: 'text' | 'date' | 'choice' | 'link', options?: string[], default?: string, to?: string }} BtField */
 /** @typedef {{ name: string, color: string, aliases: string[], fields: BtField[], where: 'note' | 'folder', folder?: string, props?: Record<string, string> }} BtType */
 
 // The theme's own colors (Obsidian's --color-* variables), so both the light and dark theme fit.
@@ -14,25 +14,65 @@ const KIND_NAMES = { text: 'Text', date: 'Date', choice: 'Choice', link: 'Link t
 // Built in: makes a real task note (criterion 2). Never saved, never removed.
 const TASK = 'task';
 
+// Turning typed bullets on for the first time saves these (at-menu-types job, criterion 8); a setup that
+// had them on before with no saved list keeps the first two only (cleanTypes), so nothing appears unasked.
 /** @returns {BtType[]} */
 function starterTypes() {
   return [
     { name: 'Person', color: 'orange', aliases: ['contact', 'people'], where: 'folder', folder: '', props: { type: 'person' },
-      fields: [{ name: 'Company', kind: 'link' }, { name: 'Email', kind: 'text' }] },
+      fields: [{ name: 'Company', kind: 'link', to: 'Company' }, { name: 'Email', kind: 'text' }] },
     { name: 'Decision', color: 'purple', aliases: [], where: 'note',
       fields: [{ name: 'Decided by', kind: 'text' }, { name: 'Final', kind: 'choice', options: ['not yet', 'yes'] }] },
+    ...suggestedTypes(),
   ];
+}
+
+// "Add the suggested types" (criteria 8, 20): own-note types get their folder found when added; Project's is
+// filled in by the caller (the Projects folder LifeWorld already uses).
+/** @returns {BtType[]} */
+function suggestedTypes() {
+  /** @param {string} name @param {string} color @param {string[]} [aliases] @returns {BtType} */
+  const own = (name, color, aliases = []) => ({ name, color, aliases, fields: [], where: 'folder', folder: '', props: { type: name.toLowerCase() } });
+  return [
+    { name: 'Meeting', color: 'cyan', aliases: [], where: 'note',
+      fields: [{ name: 'People', kind: 'link', to: 'Person' }, { name: 'Project', kind: 'link', to: 'Project' }] },
+    { name: 'Journal', color: 'purple', aliases: [], where: 'note',
+      fields: [{ name: 'People', kind: 'link', to: 'Person' }, { name: 'Kind', kind: 'choice', options: ['reflection', 'win', 'lesson', 'idea'] }] },
+    own('Project', 'yellow'), own('Goal', 'red'), own('Habit', 'green'), own('Topic', 'blue'),
+    own('Video', 'pink', ['movie']), own('Source', 'orange'), own('Company', 'blue'),
+  ];
+}
+// The list with every suggested type it lacks added at the end; nothing already there changes (criterion 8).
+/** @param {BtType[]} types */
+function withSuggested(types) {
+  const out = types.slice();
+  for (const t of suggestedTypes()) if (!typeFor(out, t.name)) out.push(t);
+  return out;
+}
+
+// A key of the object itself, not of Object.prototype (a type called "Constructor").
+/** @param {object} o @param {string} k */
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+// A type's icon (Obsidian's Lucide names), from its name or other names; a plain note icon otherwise.
+const ICONS = /** @type {Record<string, string>} */ ({ task: 'check-square', person: 'user', meeting: 'calendar', journal: 'pen-line', project: 'folder', decision: 'scale',
+  goal: 'target', habit: 'repeat', topic: 'hash', video: 'film', movie: 'film', source: 'book-open', company: 'building-2', note: 'file-text', keyelement: 'gem' });
+/** @param {BtType | 'task' | 'note'} t */
+function iconOf(t) {
+  const names = typeof t === 'string' ? [t] : [t.name, ...t.aliases];
+  for (const n of names) { const k = low(n).replace(/[-_]/g, ''); if (own(ICONS, k)) return ICONS[k]; }
+  return 'file-text';
 }
 
 /** @param {unknown} s */
 const low = (s) => String(s || '').trim().toLowerCase();
 
 // A saved list cleaned up: bad entries dropped, missing parts filled, names unique (first wins), never "task".
-/** @typedef {{ name?: unknown, kind?: unknown, options?: unknown, default?: unknown }} RawField */
+/** @typedef {{ name?: unknown, kind?: unknown, options?: unknown, default?: unknown, to?: unknown }} RawField */
 /** @typedef {{ name?: unknown, color?: unknown, aliases?: unknown, fields?: unknown, where?: unknown, folder?: unknown, props?: unknown }} RawType */
 /** @param {unknown} raw @returns {BtType[]} */
 function cleanTypes(raw) {
-  if (!Array.isArray(raw)) return starterTypes();
+  if (!Array.isArray(raw)) return starterTypes().slice(0, 2);
   /** @param {unknown} v @returns {unknown[]} */
   const arr = (v) => (Array.isArray(v) ? v : []);
   /** @type {Set<string>} */
@@ -52,6 +92,7 @@ function cleanTypes(raw) {
       const c = { name: fname, kind };
       if (kind === 'choice') c.options = arr(f.options).map((o) => String(o).trim()).filter(Boolean);
       if (typeof f.default === 'string' && f.default.trim()) c.default = f.default.trim();
+      if (kind === 'link' && tagName(f.to)) c.to = tagName(f.to);
       return [c];
     });
     /** @type {BtType} */
@@ -164,7 +205,7 @@ function guessFolder(type, notes) {
   // An empty starting value says nothing about a note; a list value matches when it holds the value.
   const props = Object.entries(type.props || {}).filter(([, v]) => low(v));
   const has = (/** @type {unknown} */ x, /** @type {unknown} */ v) => (Array.isArray(x) ? x.some((y) => low(y) === low(v)) : low(x) === low(v));
-  const names = [type.name, ...type.aliases].flatMap((w) => [low(w), `${low(w)}s`, `${low(w)}es`]);
+  const names = [type.name, ...type.aliases].flatMap((w) => [low(w), `${low(w)}s`, `${low(w)}es`, low(w).replace(/y$/, 'ies')]);
   return (props.length && fullest((x) => props.every(([k, v]) => has(x.fm && x.fm[k], v)), true))
     || fullest((_, dir) => names.includes(low(dir.slice(dir.lastIndexOf('/') + 1))), false);
 }
@@ -202,14 +243,84 @@ function anyLine(line) {
   return { indent, depth: indent.replace(/\t/g, '    ').length, text: line.slice(indent.length), textAt: indent.length };
 }
 
+// Whether the # at index `at` may give the line a type (criterion 15): words before it, nothing after, and a
+// bullet or a plain line; a heading, quote or table row keeps its own form ("## Notes #" is a tag there).
+/** @param {string} line @param {number} at @param {number} end where the typed tag ends */
+function typesFit(line, at, end) {
+  const list = listLine(line);
+  const l = list || anyLine(line);
+  return !!line.slice(l.textAt, at).trim() && !line.slice(end).trim() && (!!list || !/^[#>|]/.test(l.text));
+}
+
+// What follows an @ (at-menu-types criteria 1, 2, 5): "goal/bu" -> { type: 'goal', q: 'bu' }; "bu" -> { type: null, q: 'bu' }.
+/** @param {string} query */
+function atQuery(query) {
+  const i = query.indexOf('/');
+  return i < 0 ? { type: null, q: query } : { type: query.slice(0, i), q: query.slice(i + 1) };
+}
+
 // People for "@query" (criterion 12): name or alias has a word starting with it, names that start with it first.
 /** @template {{ name: string, aliases: string[] }} P @param {P[]} people @param {string} typed @returns {P[]} */
 function peopleFor(people, typed) {
-  const q = low(typed);
-  const hit = (/** @type {string} */ n) => low(n).split(/[\s.-]+/).some((w) => w.startsWith(q));
+  // Not trimmed: "mara " finds "Mara Lopez" but not "Mara", so a space after a whole name closes the @ menu.
+  const q = String(typed || '').toLowerCase();
+  // From the start of any word, so "plan the" finds "Plan the garden".
+  const hit = (/** @type {string} */ n) => { const s = low(n); return s.startsWith(q) || [...s.matchAll(/[\s.-]+/g)].some((m) => s.startsWith(q, m.index + m[0].length)); };
   const out = people.filter((p) => !q || [p.name, ...p.aliases].some(hit));
   const rank = (/** @type {P} */ p) => (low(p.name).startsWith(q) ? 0 : 1);
   return out.sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name));
+}
+
+// A link's target in lower case ("[[Ann Lee|Ann]]" -> "ann lee"); '' for text that is no link.
+/** @param {string} s */
+const linkKey = (s) => { const m = /^\[\[([^\]|#^]*)/.exec(String(s).trim()); return m ? low(m[1]) : ''; };
+// Where a link to the same note as `link` (any alias) sits in a text, or null.
+/** @param {string} text @param {string} link */
+const findLink = (text, link) => [...String(text).matchAll(/\[\[[^\]]*\]\]/g)].find((m) => linkKey(m[0]) === linkKey(link)) || null;
+// A link picked for a link field joins the text there; picking one already there takes only that link off,
+// the way to undo a wrong pick; words around it stay ("Bob and [[Ann]]"). null clears.
+/** @param {string} value @param {string | null} link */
+function addLink(value, link) {
+  if (link === null) return '';
+  const v = String(value || '').trim();
+  const hit = findLink(v, link);
+  if (!hit || hit.index === undefined) return v ? `${v}, ${link}` : link;
+  return `${v.slice(0, hit.index)}${v.slice(hit.index + hit[0].length)}`.replace(/^[\s,]+|[\s,]+$/g, '').replace(/\s*,(\s*,)+\s*/g, ', ');
+}
+// The same for a property list: the pick is a new item, or comes off the items holding it.
+/** @param {string[]} list @param {string | null} link @returns {string[]} */
+function pickLinks(list, link) {
+  if (link === null) return [];
+  if (!list.some((x) => findLink(x, link))) return [...list, link];
+  // Off every item holding it (a person listed twice goes in one pick); emptied items go.
+  return list.map((x) => (findLink(x, link) ? addLink(x, link) : x)).filter(Boolean);
+}
+// A note property as a list of texts. An unquoted [[Lee, Ann]] reads back from YAML as a list in a list, so it
+// is written as a link again; blank items are dropped.
+/** @param {unknown} v @returns {string[]} */
+function propLinks(v) {
+  /** @param {unknown} x @returns {string} */
+  const one = (x) => (Array.isArray(x) ? `[[${x.flat().join(', ')}]]` : x == null ? '' : String(x).trim());
+  return (Array.isArray(v) ? v : [v]).map(one).filter(Boolean);
+}
+// A property of a note by field name, own keys only (a field called "Constructor").
+/** @param {Record<string, unknown>} fm @param {string} name */
+const prop = (fm, name) => (own(fm, propKey(name)) ? fm[propKey(name)] : undefined);
+// Whether a note's path is inside a folder ('' = no folder known).
+/** @param {string | undefined} path @param {string | undefined} folder */
+const inFolder = (path, folder) => !!folder && !!path && path.startsWith(`${folder}/`);
+// The link on a line that names its own note, when the line is given an own-note type (criterion 2): the first
+// link into the type's folder; else the line's only link when it is all the words. null: the words name it.
+/** @template {{ from: number, to: number, path: string }} K @param {string} body @param {K[]} links @param {string} folder @returns {K | null} */
+function noteLinkFor(body, links, folder) {
+  return links.find((l) => inFolder(l.path, folder)) || (links.length === 1 && body.slice(links[0].from, links[0].to) === body.trim() ? links[0] : null);
+}
+
+// A type renamed from `from` to `to`: every field set to "Link to" it follows the new name (criterion 18).
+/** @param {BtType[]} types @param {string} from @param {string} to @returns {BtType[]} */
+function renameLinks(types, from, to) {
+  if (low(from) === low(to)) return types;
+  return types.map((t) => ({ ...t, fields: t.fields.map((f) => (f.to && low(f.to) === low(from) ? { ...f, to } : f)) }));
 }
 
 const FIELD_RE = /^(\s*)([-*+])(\s+)([^:\n]*?[^:\s]):: ?(.*)$/;
@@ -240,15 +351,30 @@ function fieldsUnder(lines, i) {
   return out;
 }
 
+// Whether the field lines under line i may fold into one row (criterion 17): there are some, and none has
+// lines of its own under it (those would be left showing without their parent).
+/** @param {string[]} lines @param {number} i */
+function foldable(lines, i) {
+  const fs = fieldsUnder(lines, i);
+  return fs.length > 0 && fs.every((f) => {
+    // The next line with words, past blank ones: under the field only when it is indented deeper.
+    const next = lines.slice(f.line + 1).find((x) => x.trim());
+    if (next === undefined) return true;
+    const l = listLine(next);
+    return (l ? l.depth : /^\s*/.exec(next)[0].replace(/\t/g, '    ').length) <= f.depth;
+  });
+}
+
 // The child indent for a bullet's indent: one more tab, or four more spaces when it is indented with spaces.
 /** @param {string} indent */
 const childIndent = (indent) => (/ /.test(indent) ? `${indent}    ` : `${indent}\t`);
 
 // The field lines to add under a bullet, skipping those already there (criterion 2: never duplicated).
-/** @param {BtType} type @param {string} indent @param {string[]} have field names already under it */
-function fieldLinesFor(type, indent, have) {
+// values: a field's starting value by its name in lower case (criterion 19), ahead of its default.
+/** @param {BtType} type @param {string} indent @param {string[]} have field names already under it @param {Record<string, string>} [values] */
+function fieldLinesFor(type, indent, have, values = {}) {
   const h = new Set(have.map(low));
-  return type.fields.filter((f) => !h.has(low(f.name))).map((f) => `${childIndent(indent)}- ${f.name}:: ${f.default || ''}`);
+  return type.fields.filter((f) => !h.has(low(f.name))).map((f) => `${childIndent(indent)}- ${f.name}:: ${(own(values, low(f.name)) && values[low(f.name)]) || f.default || ''}`);
 }
 
 // The code fence open after this line ('' = none): a fence closes only on the same character, as long or longer.
@@ -277,7 +403,7 @@ function bulletsIn(text, type) {
     if (!wanted) continue;
     /** @type {Record<string, string>} */
     const fields = {};
-    for (const fl of fieldsUnder(lines, i)) if (!(low(fl.name) in fields)) fields[low(fl.name)] = fl.value;
+    for (const fl of fieldsUnder(lines, i)) if (!own(fields, low(fl.name))) fields[low(fl.name)] = fl.value;
     out.push({ line: i, text: t.text, fields });
   }
   return out;
@@ -370,4 +496,4 @@ function initials(name) {
   return (Array.from(w[0])[0] + Array.from(w[w.length - 1])[0]).toUpperCase();
 }
 
-export { COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, peopleFor, tagAtEnd, fieldLine, fieldsUnder, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, initials };
+export { COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, initials };

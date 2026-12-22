@@ -67,7 +67,8 @@ const suggests = [];
 class AbstractInputSuggest { constructor(app, inputEl) { this.app = app; this.inputEl = inputEl; this.suggestEl = fakeEl('div'); this.value = ''; this.closed = 0; suggests.push(this); } setValue(v) { this.value = v; } close() { this.closed++; } }
 // Obsidian's debounce with resetTimer: runs once, with the last arguments, `ms` after the last call.
 const debounce = (f, ms) => { let t = null; const d = (...a) => { clearTimeout(t); t = setTimeout(() => { t = null; f(...a); }, ms); }; d.cancel = () => { clearTimeout(t); t = null; }; return d; };
-const fakeObsidian = new Proxy({ Plugin, Component, Notice, PluginSettingTab, Setting, Modal, TFile, TFolder, AbstractInputSuggest, debounce, setIcon() {}, moment: require('moment') }, { get: (t, k) => (k in t ? t[k] : k === 'Platform' ? {} : class {}) });
+class EditorSuggest { constructor(app) { this.app = app; this.scope = { register() {} }; } setInstructions() {} }
+const fakeObsidian = new Proxy({ Plugin, Component, Notice, PluginSettingTab, Setting, Modal, TFile, TFolder, AbstractInputSuggest, EditorSuggest, debounce, setIcon() {}, moment: require('moment') }, { get: (t, k) => (k in t ? t[k] : k === 'Platform' ? {} : class {}) });
 const load = Module._load;
 // The typed bullets' editor look loads CodeMirror, which needs a real page: small stand-ins here.
 const fakeCM = { '@codemirror/state': { StateEffect: { define: () => ({}) }, RangeSetBuilder: class {}, Prec: { high: (x) => x } }, '@codemirror/view': { ViewPlugin: { fromClass: () => ({}) }, Decoration: {}, WidgetType: class {} } };
@@ -227,7 +228,7 @@ const start = async (data) => {
     ['Planner', 'Day, week and month board', true, false],
     ['Projects and areas', 'Project pages, areas, the task board and Inbox', true, false],
     ['Sidebar', "The LifeWorld panel on the left. Off: Obsidian's normal file list.", true, false],
-    ['Typed bullets', 'Give bullets a type with # (task, Person, Decision and your own), link people with @, and show live lists. Off: LifeWorld leaves your bullets as they are.', false, false],
+    ['Typed bullets', 'Give lines a type with # (task, Person, Meeting and your own), link notes with @, and show live lists. Off: LifeWorld leaves your bullets as they are.', false, false],
   ], 'Parts: the four parts on, and Typed bullets off, for a setup that never switched one');
   eq(heads(pg.host), ['Parts', 'Planning', 'Your vault', 'Tasks', 'Today page', 'Sidebar', 'Bullet types'], 'then each part\'s own settings under the mockup\'s heading, in its order');
   { const names = draw(pg.host).filter((r) => r !== 'section').map((r) => (r.heading ? `#${r.name}` : r.name));

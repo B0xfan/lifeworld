@@ -71,6 +71,25 @@ li.lw-bt-fieldli > .list-bullet { visibility: hidden; }
 .lw-bt-error { color: var(--text-error); }
 /* The # menu and the type box. */
 .lw-bt-suggest { display: flex; align-items: center; gap: var(--size-4-2); }
+/* The @ and # menus, the typed line's icon and grey type name, its fields as one row (at-menu-types job, 2026-12-22). */
+.lw-bt-icon { display: inline-grid; place-items: center; flex: none; width: 1.5em; height: 1.5em; margin-right: var(--size-4-1); border-radius: var(--radius-s); vertical-align: -0.35em; color: var(--lw-bt-c); background-color: color-mix(in srgb, var(--lw-bt-c) 18%, transparent); border: 1px solid color-mix(in srgb, var(--lw-bt-c) 40%, transparent); --icon-size: 0.85em; --icon-stroke: 2px; }
+.lw-bt-icon svg { width: var(--icon-size); height: var(--icon-size); }
+.lw-bt-suggest .lw-bt-icon { margin-right: 0; }
+.lw-bt-sname { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lw-bt-more { color: var(--text-muted); }
+.lw-bt-label { flex: none; padding: 0 6px; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); color: var(--text-muted); font-size: var(--font-smallest); }
+.lw-bt-type, a.tag.lw-bt-type { float: right; margin-left: var(--size-4-3); padding: 0; border: 0; background: none; color: var(--text-muted); font-family: inherit; font-size: var(--font-smaller); text-decoration: none; cursor: text; }
+/* Reading view: the tag keeps its own text (Obsidian searches by it); the type name is drawn in its place. */
+a.tag.lw-bt-type[data-lw-type] { font-size: 0; }
+/* Not --font-smaller: it is em-based, so under the tag's font-size 0 it would be 0 too. */
+a.tag.lw-bt-type[data-lw-type]::after { content: attr(data-lw-type); font-size: calc(var(--font-text-size) * 0.875); }
+.lw-bt-fields { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-4-1) var(--size-4-3); margin: 2px 0 4px var(--size-4-2); padding-left: var(--size-4-3); border-left: 1px solid var(--background-modifier-border); color: var(--text-muted); font-size: var(--font-smaller); }
+.lw-bt-field { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--size-4-1); min-width: 0; cursor: var(--cursor); }
+.lw-bt-field .lw-bt-value:not(.is-empty) { color: var(--text-normal); }
+.lw-bt-chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px 0 2px; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); color: var(--text-normal); }
+.lw-bt-chip .lw-bt-icon { width: 1.3em; height: 1.3em; margin: 0; vertical-align: baseline; }
+.lw-bt-chip.lw-bt-person { border-color: transparent; color: var(--lw-bt-c); }
+.markdown-source-view.mod-cm6 .cm-line.lw-bt-folded { display: none; }
 .lw-bt-create { color: var(--text-accent); }
 .lw-bt-warn { color: var(--text-warning); }
 .lw-bt-warn:empty { display: none; }

@@ -27,6 +27,8 @@ declare module 'obsidian' {
   interface Workspace { editorSuggest?: { suggests?: unknown[] } }
   // Every tag in the vault with its count, "#tag" -> n (typed bullets leave known tags to Obsidian's own box).
   interface MetadataCache { getTags?(): Record<string, number> }
+  // A suggest box's own list (selected row, Tab and → in the @ menu) and its re-check after a pick.
+  interface EditorSuggest<T> { suggestions?: { selectedItem: number; values: T[]; useSelectedItem(evt: KeyboardEvent): void }; trigger?(editor: Editor, file: TFile | null, openIfClosed: boolean): void }
   interface Vault { getAbstractFileByPathInsensitive?(path: string): TAbstractFile | null; getConfig?(key: string): unknown; setConfig?(key: string, value: unknown): void; saveConfig?(): unknown }
   interface FileManager { promptForDeletion(file: TAbstractFile): Promise<void> }
   interface Menu { dom?: HTMLElement }
