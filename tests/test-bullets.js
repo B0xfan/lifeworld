@@ -162,9 +162,9 @@ assert.strictEqual(L.guessFolder(L.typeFor(L.suggestedTypes(), 'goal'), [{ path:
 // Criterion 19: starting values go ahead of defaults; fields already there are skipped.
 assert.deepStrictEqual(L.fieldLinesFor(meeting, '', ['project'], { people: '[[Paul Vance]]' }), ['\t- People:: [[Paul Vance]]']);
 assert.deepStrictEqual(L.fieldLinesFor(L.typeFor(grown, 'journal'), '  ', [], {}), ['      - People:: ', '      - Kind:: ']);
-// Review: which lines the # type menu fits (bullet or plain line, words before, nothing after; not a heading, quote or table).
-assert.deepStrictEqual(['- Sync with Mara #', 'Sync with Mara #', '## Notes #', '> a quote #', '| a | b #', '- #', '- a # b', '- ## heading bullet #']
-  .map((x) => L.typesFit(x, x.lastIndexOf('#'), x.lastIndexOf('#') + 1)), [true, true, false, false, false, false, false, true]);
+// Review: which lines the # type menu fits (bullet or plain line, empty ones too, nothing after; not a heading, quote or table).
+assert.deepStrictEqual(['- Sync with Mara #', 'Sync with Mara #', '## Notes #', '> a quote #', '| a | b #', '- #', '- a # b', '- ## heading bullet #', '#', '  #']
+  .map((x) => L.typesFit(x, x.lastIndexOf('#'), x.lastIndexOf('#') + 1)), [true, true, false, false, false, true, false, true, true, true]);
 console.log('test-bullets: all passed');
 
 // Code-review fixes (at-menu-types job).

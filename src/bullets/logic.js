@@ -243,13 +243,13 @@ function anyLine(line) {
   return { indent, depth: indent.replace(/\t/g, '    ').length, text: line.slice(indent.length), textAt: indent.length };
 }
 
-// Whether the # at index `at` may give the line a type (criterion 15): words before it, nothing after, and a
-// bullet or a plain line; a heading, quote or table row keeps its own form ("## Notes #" is a tag there).
+// Whether the # at index `at` may give the line a type (criterion 15): nothing after it, on a bullet or a plain
+// line, empty ones too (the words are asked for then); a heading, quote or table row keeps its own form.
 /** @param {string} line @param {number} at @param {number} end where the typed tag ends */
 function typesFit(line, at, end) {
   const list = listLine(line);
   const l = list || anyLine(line);
-  return !!line.slice(l.textAt, at).trim() && !line.slice(end).trim() && (!!list || !/^[#>|]/.test(l.text));
+  return !line.slice(end).trim() && (!!list || !/^[#>|]/.test(line.slice(l.textAt, at)));
 }
 
 // What follows an @ (at-menu-types criteria 1, 2, 5): "goal/bu" -> { type: 'goal', q: 'bu' }; "bu" -> { type: null, q: 'bu' }.
