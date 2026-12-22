@@ -207,13 +207,13 @@ class Bullets {
     if (Array.isArray(list) && list.includes(menu)) { list.splice(list.indexOf(menu), 1); list.unshift(menu); }
     p.registerMarkdownPostProcessor((el, ctx) => this.postProcess(el, ctx));
     p.registerMarkdownCodeBlockProcessor('lifeworld-bullets', (src, el, ctx) => { ctx.addChild(new LiveList(this, src, el, ctx)); });
-    p.addCommand({ id: 'insert-table', name: 'Insert table', editorCheckCallback: (checking, editor, ctx) => {
+    p.addCommand({ id: 'insert-table', name: 'Insert editable table', editorCheckCallback: (checking, editor, ctx) => {
       if (!this.canInsertTable(editor, ctx.file)) return false;
       if (!checking) new TableModal(this, (title, type) => this.insertTable(editor, title, type)).open();
       return true;
     } });
     p.registerEvent(this.app.workspace.on('editor-menu', (m, editor, info) => {
-      if (this.canInsertTable(editor, info.file)) m.addItem((it) => it.setTitle('Insert table').setIcon('table').onClick(() => new TableModal(this, (title, type) => this.insertTable(editor, title, type)).open()));
+      if (this.canInsertTable(editor, info.file)) m.addItem((it) => it.setTitle('Insert editable table').setIcon('table').onClick(() => new TableModal(this, (title, type) => this.insertTable(editor, title, type)).open()));
     }));
     /** @type {import('@codemirror/state').Extension[]} */
     const ext = [];
@@ -1558,12 +1558,12 @@ class TextModal extends Modal {
 }
 
 /* ---- the live list block (criterion 5), grown into a table (bullet-table job, approved mockup-bullet-table.html) ---- */
-// "Insert table" (criterion 1): a title and a type; a new type's name opens the usual type box first.
+// "Insert editable table" (criterion 1; not Obsidian's own "Insert table", which makes a plain Markdown table): a title and a type; a new type's name opens the usual type box first.
 class TableModal extends Modal {
   /** @param {Bullets} b @param {(title: string, type: BtType) => unknown} done */
   constructor(b, done) { super(b.app); this.b = b; this.done = done; }
   onOpen() {
-    this.setTitle('Insert table');
+    this.setTitle('Insert editable table');
     const el = this.contentEl;
     el.addClass('lw-bt-form');
     const types = this.b.types();
