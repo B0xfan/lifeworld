@@ -378,7 +378,7 @@ function gapAfter(lines, i) {
   if (rest.every((x) => !x.trim())) return { end, text: '\n'.repeat(Math.max(0, 2 - rest.length)), move: true };
   // A plain paragraph only (not a heading, quote, table or code fence): a blank line, the cursor's, then another.
   const k = rest.findIndex((x) => x.trim());
-  const para = !listLine(rest[k]) && !/^(\s|#|>|\||```|~~~)/.test(rest[k]);
+  const para = !listLine(rest[k]) && !/^(\s|#{1,6}(\s|$)|>|\||```|~~~)/.test(rest[k]);
   return { end, text: para ? '\n'.repeat(Math.max(0, 3 - k)) : '', move: para };
 }
 

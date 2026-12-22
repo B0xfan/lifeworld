@@ -174,6 +174,7 @@ assert.deepStrictEqual(L.gapAfter(['- Q', ''], 0), { end: 0, text: '\n', move: t
 assert.deepStrictEqual(L.gapAfter(['- Q', '', ''], 0), { end: 0, text: '', move: true });
 assert.deepStrictEqual(L.gapAfter(['- Q', 'A paragraph'], 0), { end: 0, text: '\n\n\n', move: true });
 assert.deepStrictEqual(L.gapAfter(['- Q', '', 'A paragraph'], 0), { end: 0, text: '\n\n', move: true }, 'one blank line before a paragraph is not enough');
+assert.deepStrictEqual(L.gapAfter(['- Q', '#idea call Ann'], 0), { end: 0, text: '\n\n\n', move: true }, 'a paragraph starting with a tag is a paragraph');
 assert.deepStrictEqual(L.gapAfter(['- Q', '## Next'], 0), { end: 0, text: '', move: false }, 'a heading below: nothing added');
 assert.deepStrictEqual(L.gapAfter(['- Q', '- R'], 0), { end: 0, text: '', move: false }, 'another bullet below: nothing added');
 assert.deepStrictEqual(L.gapAfter(['- Q', '\t- child', '- R'], 0), { end: 1, text: '', move: false });
