@@ -76,7 +76,8 @@ assert.deepStrictEqual(q.sort, { field: 'Decided by', desc: true });
 assert.deepStrictEqual(L.parseQuery('type: Decison', types), { error: 'There is no type called Decison. Your types are task, Person and Decision.' });
 assert.match(L.parseQuery('', types).error, /Say which type/);
 assert.match(L.parseQuery('type: task', types).error, /own lists/);
-assert.match(L.parseQuery('type: Decision\nwhere: Colour is red', types).error, /no field called Colour/);
+const gone = L.parseQuery('type: Decision\nwhere: Colour is red\nwhere: Final is yes\nsort: Size desc', types);
+assert.deepStrictEqual([gone.error, gone.where.map((w) => w.field), gone.sort, gone.dropped], [undefined, ['Final'], null, ['Colour', 'Size desc']], 'a field renamed or removed drops its own line, not the table');
 assert.match(L.parseQuery('type: Decision\nwhere Final', types).error, /not understood/);
 assert.match(L.parseQuery('type: Decision\nfoo: bar', types).error, /not something the list knows/);
 assert.strictEqual(L.parseQuery('type: contact', types).type, person, 'other names work here too');
@@ -300,8 +301,8 @@ assert.strictEqual(L.parseQuery('title: Plan: 2027\ntype: Post', [post]).title, 
 assert.strictEqual(L.setQueryLine('Sort: A\ntype: Post\nsort: B', 'sort', 'C'), 'sort: C\ntype: Post', 'one line of each kind is left');
 const apply = (s, c) => L.applyChange(s.split('\n'), c);
 const two = `${L.tableBlock('', 'Post')}\nwords\n${L.tableBlock('', 'Post')}`;
-assert.strictEqual(apply(two, L.blockChange(two.split('\n'), 'type: Post', 4, 'type: Post\nnote: this one')), `${L.tableBlock('', 'Post')}\nwords\n\`\`\`lifeworld-bullets\ntype: Post\nnote: this one\n\`\`\``, 'the block at that line, of two alike');
-assert.strictEqual(L.blockChange(two.split('\n'), 'type: Other', 0, 'x'), null, 'changed meanwhile: nothing written');
+assert.strictEqual(apply(two, L.blockChange(two.split('\n'), 'type: Post', 4, 6, 'type: Post\nnote: this one')), `${L.tableBlock('', 'Post')}\nwords\n\`\`\`lifeworld-bullets\ntype: Post\nnote: this one\n\`\`\``, 'the block at that line, of two alike');
+assert.strictEqual(L.blockChange(two.split('\n'), 'type: Other', 0, 2, 'x'), null, 'changed meanwhile: nothing written');
 // Criterion 6: a cell writes its own field line and nothing else.
 const doc = '# Plan\n- Launch post #Post\n\t- Status:: Published\n\t\t- by Mara\n\t- Impressions::\n\t- a remark\n- Other #Post';
 const put = (s, i, name, v) => apply(s, L.fieldChange(s.split('\n'), i, name, () => v));
@@ -316,7 +317,6 @@ assert.strictEqual(spaced, '- A #Post\n  - Clicks:: 5\n  - a remark', 'indented 
 assert.deepStrictEqual(L.bulletsIn(spaced, post)[0].fields, { clicks: '5' }, 'and read back');
 const t2 = (s, w) => apply(s, L.titleChange(s.split('\n'), 0, w));
 assert.deepStrictEqual([t2('- [ ] Old words #post', 'New'), t2('- #Post', 'New'), t2('- Old #Post', ''), t2('  1. Old #Post', 'See [[A]] #x')], ['- [ ] New #post', '- New #Post', '- #Post', '  1. See [[A]] #x #Post']);
-assert.deepStrictEqual([L.findRow(['a', 'b'], { line: 1, raw: 'b' }), L.findRow(['x', 'a', 'b'], { line: 1, raw: 'b' }), L.findRow(['b', 'x', 'b'], { line: 1, raw: 'b' }), L.findRow(['a'], { line: 3, raw: 'b' })], [1, 2, -1, -1], 'moved: found again; two alike or gone: not guessed');
 // Criterion 5: a row at the note's end.
 for (const [before, after, line] of [
   ['```x\n```', '```x\n```\n\n- #Post\n\t- Status:: \n\t- Publish:: \n\t- Impressions:: \n\n', 3],
@@ -327,6 +327,56 @@ for (const [before, after, line] of [
   assert.strictEqual(r.line, line);
   assert.strictEqual(after.split('\n')[line], '- #Post');
 }
-assert.ok(L.rowChange(['x'], post, L.whereValues([{ field: 'Status', not: false, value: 'Draft' }, { field: 'Publish', not: true, value: 'empty' }])).change.text.includes('Status:: Draft'), 'a new row passes the where line');
+assert.ok(L.rowChange(['x'], post, L.whereValues([{ field: 'Status', not: false, value: 'Draft' }, { field: 'Publish', not: true, value: 'empty' }], post.fields)).change.text.includes('Status:: Draft'), 'a new row passes the where line');
 assert.strictEqual(L.rowChange(['- x'], { ...post, where: 'folder' }, {}).change.text, '\n- #Post\n\n', 'a type with its own notes: no field lines');
+// Review fixes. 8: a row is found again by its words and the lines under it; in doubt, nothing is written.
+const blanks = '- #Post\n\t- Status:: \n- #Post\n\t- Status:: ';
+const rowsOf = (s) => L.rowsIn(s, post);
+const lineOf = (s, row) => { const x = L.findRow(rowsOf(s), row); return x && x.line; };
+assert.deepStrictEqual(rowsOf(blanks).map((x) => lineOf(blanks, x)), [0, 2], 'two alike: each is itself');
+assert.deepStrictEqual(rowsOf(blanks).map((x) => lineOf(`words\n${blanks}`, x)), [1, 3], 'moved down: still told apart');
+assert.strictEqual(lineOf('- #Post\n\t- Status:: ', rowsOf(blanks)[0]), null, 'one of two is gone: no telling which');
+assert.strictEqual(lineOf(blanks.replace('Status:: ', 'Status:: Draft'), rowsOf(blanks)[0]), null, 'the first changed meanwhile: not the second one instead');
+const twins = '- A #Post\n\t- Status:: Draft\n- A #Post\n\t- Status:: Published';
+assert.deepStrictEqual(rowsOf(twins).map((x) => lineOf('- A #Post\n\t- Status:: Published\n- A #Post\n\t- Status:: Draft', x)), [2, 0], 'swapped: told apart by their fields');
+assert.strictEqual(lineOf('- B #Post', rowsOf('- A #Post')[0]), null);
+assert.strictEqual(lineOf('```\n- A #Post\n```\n- A #Post', rowsOf('- A #Post')[0]), 3, 'not the same words in a code block');
+// 1: Title, then another cell of the same row before the table is drawn again.
+const drawn = rowsOf(blanks);
+const step = (s, change) => { for (const { row, now } of L.followRows(drawn, s.split('\n'), change, post)) Object.assign(row, now); return apply(s, change); };
+let live = step(blanks, L.titleChange(blanks.split('\n'), 0, 'First'));
+live = step(live, L.fieldChange(live.split('\n'), lineOf(live, drawn[0]), 'Impressions', () => '5'));
+assert.strictEqual(live, '- First #Post\n\t- Status:: \n\t- Impressions:: 5\n- #Post\n\t- Status:: ', 'the value lands on the row just named');
+live = step(live, L.fieldChange(live.split('\n'), lineOf(live, drawn[1]), 'Status', () => 'Draft'));
+assert.ok(live.endsWith('- #Post\n\t- Status:: Draft'), 'and the row under it, pushed down a line, is still itself');
+// 3: a renamed type keeps its old name.
+assert.deepStrictEqual([L.keepName({ ...post, name: 'Article' }, 'Post').aliases, L.keepName(post, 'post').aliases], [['Post'], []]);
+assert.strictEqual(L.parseQuery('type: Post', [L.keepName({ ...post, name: 'Article' }, 'Post')]).type.name, 'Article');
+// 5: a field whose name ends in a direction word.
+const metaType = { ...post, fields: [{ name: 'Meta desc', kind: 'text' }, { name: 'Meta', kind: 'text' }] };
+const sorted = (v) => L.parseQuery(`type: Post\nsort: ${v}`, [metaType]).sort;
+assert.deepStrictEqual([sorted('Meta desc'), sorted('Meta desc desc'), sorted('Meta descending'), sorted('Meta')], [{ field: 'Meta desc', desc: false }, { field: 'Meta desc', desc: true }, { field: 'Meta', desc: true }, { field: 'Meta', desc: false }]);
+for (const field of ['Meta', 'Meta desc']) for (const desc of [false, true]) assert.deepStrictEqual(sorted(L.sortText({ field, desc }, ['Meta desc', 'Meta'])), { field, desc }, 'what a header click writes reads back the same');
+assert.strictEqual(L.sortText(null, []), '');
+// 6: a link field starts with a link, and still passes its where line.
+const acme = [{ field: 'Company', not: false, value: 'Acme' }];
+assert.deepStrictEqual(L.whereValues(acme, person.fields), { company: '[[Acme]]' });
+assert.ok(L.rowMatches({ text: '', note: '', fields: L.whereValues(acme, person.fields) }, acme));
+assert.deepStrictEqual(L.whereValues([{ field: 'Company', not: false, value: '[[Acme]]' }], person.fields), { company: '[[Acme]]' });
+// 9: a table in a callout or a list keeps its "> " or indent.
+const quoted = '> [!note] Plan\n> ```lifeworld-bullets\n> type: Post\n>\n> ```\n> after';
+assert.strictEqual(apply(quoted, L.blockChange(quoted.split('\n'), 'type: Post\n', -1, -1, 'type: Post\nsort: Status')), '> [!note] Plan\n> ```lifeworld-bullets\n> type: Post\n> sort: Status\n> ```\n> after');
+const listed = '- item\n  ```lifeworld-bullets\n  type: Post\n  ```';
+assert.strictEqual(apply(listed, L.blockChange(listed.split('\n'), 'type: Post', 1, 3, 'title: X\ntype: Post')), '- item\n  ```lifeworld-bullets\n  title: X\n  type: Post\n  ```');
+assert.strictEqual(L.blockChange(two.split('\n'), 'type: Post', -1, -1, 'x'), null, 'two alike and no telling which: nothing written');
+// 10: a code block left open at the end does not swallow the new row.
+const leftOpen = 'words\n```js\nlet a;';
+const above = L.rowChange(leftOpen.split('\n'), post, {});
+assert.strictEqual(apply(leftOpen, above.change), 'words\n\n- #Post\n\t- Status:: \n\t- Publish:: \n\t- Impressions:: \n\n```js\nlet a;');
+assert.deepStrictEqual(rowsOf(apply(leftOpen, above.change)).map((x) => x.line), [above.line]);
+const onlyOpen = L.rowChange(['```js', 'x'], post, {});
+assert.deepStrictEqual(rowsOf(apply('```js\nx', onlyOpen.change)).map((x) => x.line), [onlyOpen.line]);
+// 11: where on a Number field compares numbers.
+const num = (cellValue, value, not = false) => L.rowMatches({ text: '', note: '', fields: { impressions: cellValue } }, [{ field: 'Impressions', not, value }], post.fields);
+assert.deepStrictEqual([num('1240', '1,240'), num('1,240.0', '1240'), num('', '0'), num('about 500', '500'), num('5', '6', true), num('', 'empty'), num('about 500', 'about 500')], [true, true, false, false, true, true, true]);
 console.log('bullet table self-check: OK');

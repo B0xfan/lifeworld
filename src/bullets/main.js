@@ -42,6 +42,8 @@ const cleanName = (s) => s.replace(/[\\/:*?"<>|#^[\]]/g, '').trim();
 // Text and Number are typed in; the other kinds have a picker.
 /** @param {{ kind: BtField['kind'] }} fd */
 const isTyped = (fd) => fd.kind === 'text' || fd.kind === 'number';
+/** @param {string} path */
+const isNote = (path) => /\.md$/i.test(path);
 const KIND_ICONS = { text: 'type', date: 'calendar', number: 'hash', choice: 'circle-check', link: 'link' };
 /** @param {string} what @param {unknown} e */
 const failed = (what, e) => { console.error(`[LifeWorld] ${what}`, e); new Notice(`That did not work. ${e instanceof Error ? e.message : ''}`.trim()); };
@@ -221,7 +223,7 @@ class Bullets {
       .then((ms) => { ext.push(this.editorExtension(/** @type {CM} */ (Object.assign({}, ...ms)))); this.app.workspace.updateOptions(); })
       .catch((e) => console.warn('[LifeWorld] typed bullets in Live Preview unavailable', e));
     p.registerEvent(this.app.metadataCache.on('changed', (f) => this.changed(f)));
-    p.registerEvent(this.app.vault.on('rename', () => this.refreshSoon()));
+    p.registerEvent(this.app.vault.on('rename', (f, old) => { for (const l of this.lists) l.moved(old, f.path); this.refreshSoon(); }));
     p.registerEvent(this.app.vault.on('delete', () => this.refreshSoon()));
     p.register(() => { if (this.timer) window.clearTimeout(this.timer); });
     // At midnight the chips' Today, Tomorrow and Yesterday move on: Live Preview and every reading view (pop-outs too) redraw.
@@ -284,6 +286,8 @@ class Bullets {
   // One change to a note's text, through its open editor or the file. make: null when its line is not there any more.
   /** @param {string} path @param {(lines: string[]) => import('./logic').Change | null} make @returns {Promise<boolean>} */
   async editNote(path, make) {
+    // Notes only: a canvas is not Markdown, and lines added to it would break it.
+    if (!isNote(path)) return false;
     const editor = this.editorOf(path);
     if (editor) {
       const c = make(this.docLines(editor));
@@ -1374,8 +1378,9 @@ class TypeModal extends Modal {
         if (!name) { msg.setText('The name can hold letters, numbers, - and _ only.'); return; }
         if (clash) { msg.setText(`${clash === L.TASK ? 'task' : clash.name} already uses that name.`); return; }
         if (t.where === 'folder' && !t.folder) { msg.setText('Pick the folder its notes go in.'); return; }
-        const clean = L.cleanTypes([{ ...t, name }])[0];
         const old = this.o.edit ? this.o.edit.name : '';
+        const made = L.cleanTypes([{ ...t, name }])[0];
+        const clean = old ? L.keepName(made, old) : made;
         const list = old ? L.renameLinks(this.b.types().map((x) => (x.name === old ? clean : x)), old, name) : [...this.b.types(), clean];
         await this.b.saveTypes(list);
         this.close();
@@ -1630,7 +1635,7 @@ function formButtons(modal, label, go) {
   modal.contentEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.target instanceof modal.contentEl.win.HTMLInputElement) { e.preventDefault(); go(); } });
 }
 
-/** @typedef {{ text: string, raw: string, note: string, path: string, line: number, dest: TFile | null, fields: Record<string, string> }} TableRow */
+/** @typedef {{ text: string, note: string, path: string, dest: TFile | null, fields: Record<string, string>, pending?: Promise<boolean> } & import('./logic').RowPlace} TableRow */
 class LiveList extends MarkdownRenderChild {
   /** @param {Bullets} b @param {string} src @param {HTMLElement} el @param {import('obsidian').MarkdownPostProcessorContext} ctx */
   constructor(b, src, el, ctx) {
@@ -1644,6 +1649,8 @@ class LiveList extends MarkdownRenderChild {
     this.run = 0;
     // A cell being typed in holds every redraw back (criterion 12); the redraw comes when it is done.
     this.editing = false;
+    // Typed words on their way to the note hold it back too: the next cell may be waiting for them (saved() draws after).
+    this.saving = 0;
     // A press that has not become a click yet: a redraw now would take the pressed cell away.
     this.pressed = 0;
     // The cell to put the keyboard back on after a redraw, and the row whose Title opens for typing (a new one).
@@ -1653,6 +1660,15 @@ class LiveList extends MarkdownRenderChild {
     this.wrote = '';
     /** The editor the table last changed, for Cmd+Z in the table. @type {import('obsidian').Editor | null} */
     this.undoIn = null;
+    /** The rows as drawn; each change the table makes keeps their places right until the next redraw. @type {TableRow[]} */
+    this.rows = [];
+  }
+  // A note or folder got a new path: this table's own, or that of a row.
+  /** @param {string} from @param {string} to */
+  moved(from, to) {
+    const now = (/** @type {string} */ p) => (p === from || p.startsWith(`${from}/`) ? to + p.slice(from.length) : p);
+    this.sourcePath = now(this.sourcePath);
+    for (const r of this.rows) r.path = now(r.path);
   }
   onload() {
     this.b.lists.add(this);
@@ -1667,7 +1683,7 @@ class LiveList extends MarkdownRenderChild {
     this.drawSafe();
   }
   drawSafe() {
-    if (this.editing) return;
+    if (this.editing || this.saving) return;
     if (Date.now() - this.pressed < 400) { this.drawSoon(400); return; }
     this.draw().catch((e) => { console.error('[LifeWorld] live list', e); this.containerEl.empty(); this.containerEl.createDiv({ cls: 'lw-bt-error', text: 'This list could not be drawn. Details are in the developer console.' }); });
   }
@@ -1703,18 +1719,20 @@ class LiveList extends MarkdownRenderChild {
     /** @type {TableRow[]} */
     const rows = [];
     for (const [i, f] of files.entries()) {
-      for (const r of L.bulletsIn(texts[i], q.type)) {
+      for (const r of L.rowsIn(texts[i], q.type)) {
         const dest = q.type.where === 'folder' ? this.b.ownDest(r.text, q.type, f.path) : null;
-        const fm = /** @type {Fm} */ (dest ? (mc.getFileCache(dest) || {}).frontmatter || {} : {});
         if (dest) paths.add(dest.path);
-        const fields = Object.fromEntries(q.type.fields.map((fd) => {
-          const v = q.type.where === 'folder' ? L.prop(fm, fd.name) : L.own(r.fields, low(fd.name)) ? r.fields[low(fd.name)] : '';
-          return [low(fd.name), v == null ? '' : Array.isArray(v) ? L.propLinks(v).join(', ') : String(v)];
-        }));
-        rows.push({ text: r.text, raw: r.raw, note: f.basename, path: f.path, line: r.line, dest, fields });
+        const fields = q.type.where === 'folder' ? this.propsOf(dest, q.type) : Object.fromEntries(q.type.fields.map((fd) => [low(fd.name), L.own(r.fields, low(fd.name)) ? r.fields[low(fd.name)] : '']));
+        rows.push({ ...r, note: f.basename, path: f.path, dest, fields });
       }
     }
     return { rows, paths };
+  }
+  // The fields of a row whose type has its own notes: that note's properties.
+  /** @param {TFile | null} dest @param {BtType} type @returns {Record<string, string>} */
+  propsOf(dest, type) {
+    const fm = /** @type {Fm} */ (dest ? (this.b.app.metadataCache.getFileCache(dest) || {}).frontmatter || {} : {});
+    return Object.fromEntries(type.fields.map((fd) => { const v = L.prop(fm, fd.name); return [low(fd.name), v == null ? '' : Array.isArray(v) ? L.propLinks(v).join(', ') : String(v)]; }));
   }
   async draw() {
     const run = ++this.run;
@@ -1724,12 +1742,13 @@ class LiveList extends MarkdownRenderChild {
     if ('error' in q) { el.empty(); el.createDiv({ cls: 'lw-bt-error', text: q.error }); return; }
     const read = await this.readRows(q);
     // A newer draw started meanwhile, or a cell was opened.
-    if (run !== this.run || this.editing) return;
+    if (run !== this.run || this.editing || this.saving) return;
     this.paths = read.paths;
     const kind = q.sort ? q.type.fields.find((f) => low(f.name) === low(q.sort?.field))?.kind : undefined;
     // A row just added stays in sight while its words are typed, whatever the where lines say.
-    const rows = L.sortRows(read.rows.filter((r) => L.rowMatches(r, q.where) || cellKey(r, 0) === this.openOn), q.sort,
+    const rows = L.sortRows(read.rows.filter((r) => L.rowMatches(r, q.where, q.type.fields) || cellKey(r, 0) === this.openOn), q.sort,
       (v) => (kind === 'number' ? L.parseNumber(v) : kind === 'date' ? this.b.dayOfValue(v) : null) ?? L.plain(v));
+    this.rows = rows;
     const scrolled = el.querySelector('.lw-bt-scroll')?.scrollLeft || 0;
     const had = el.doc.activeElement;
     if (!this.focusOn && had && el.contains(had)) this.focusOn = had.getAttribute('data-cell') || '';
@@ -1753,16 +1772,16 @@ class LiveList extends MarkdownRenderChild {
     const rename = () => this.type(/** @type {HTMLElement} */ (this.containerEl.querySelector('.lw-bt-title')) || title, q.title, 'Table title', (v) => this.setSource('title', v));
     press(title, rename);
     head.createSpan({ cls: 'lw-bt-tag', text: `#${q.type.name}` }).style.setProperty('--lw-bt-c', colorOf(q.type));
-    head.createSpan({ cls: 'lw-bt-hint', text: [`${count} row${count === 1 ? '' : 's'}`, ...q.where.map((w) => `${w.field} is ${w.not ? 'not ' : ''}${w.value}`), ...(q.project ? ['this project'] : []), ...(q.note ? ['only this note'] : [])].join(' · ') });
+    head.createSpan({ cls: 'lw-bt-hint', text: [`${count} row${count === 1 ? '' : 's'}`, ...q.where.map((w) => `${w.field} is ${w.not ? 'not ' : ''}${w.value}`), ...(q.project ? ['this project'] : []), ...(q.note ? ['only this note'] : []), ...q.dropped.map((x) => `${q.type.name} has no field ${x}`)].join(' · ') });
     /** @param {string} icon @param {string} label @param {(e: MouseEvent | KeyboardEvent) => unknown} fn */
     const button = (icon, label, fn) => { const b = head.createDiv({ cls: 'clickable-icon', attr: { role: 'button', 'aria-label': label, 'data-cell': icon } }); setIcon(b, icon); press(b, fn); };
-    button('plus', 'Add a row', () => this.addRow(q));
+    if (isNote(this.sourcePath)) button('plus', 'Add a row', () => this.addRow(q));
     button('more-horizontal', 'Table options', (e) => {
       const m = new Menu();
       m.addItem((it) => it.setTitle('Rename table').setIcon('pencil').onClick(rename));
       m.addItem((it) => it.setTitle('Only this note').setIcon('file-text').setChecked(q.note).onClick(() => { this.setSource('note', q.note ? '' : 'this one').catch((err) => failed('only this note', err)); }));
       m.addSeparator();
-      m.addItem((it) => it.setTitle(`Edit the #${q.type.name} type…`).setIcon('settings-2').onClick(() => new TypeModal(this.b, { edit: q.type, onDone: () => this.drawSoon(0) }).open()));
+      m.addItem((it) => it.setTitle(`Edit the #${q.type.name} type…`).setIcon('settings-2').onClick(() => new TypeModal(this.b, { edit: q.type, onDone: (t) => { if (t.name === q.type.name) this.drawSoon(0); else this.setSource('type', t.name).catch((err) => failed('rename type', err)); } }).open()));
       m.showAtMouseEvent(menuEvent(e, head));
     });
   }
@@ -1778,7 +1797,7 @@ class LiveList extends MarkdownRenderChild {
       setIcon(s.createSpan({ cls: 'lw-bt-kind' }), KIND_ICONS[kind]);
       s.appendText(name);
       if (on) setIcon(s.createSpan({ cls: 'lw-bt-kind' }), on.desc ? 'arrow-up' : 'arrow-down');
-      press(th, () => { const n = L.nextSort(q.sort, by); return this.setSource('sort', n ? `${n.field}${n.desc ? ' desc' : ''}` : ''); });
+      press(th, () => { const n = L.nextSort(q.sort, by); return this.setSource('sort', L.sortText(n, [...fields.map((f) => f.name), 'bullet', 'note'])); });
     };
     header('Title', 'Bullet', 'text');
     for (const f of fields) header(f.name, f.name, f.kind);
@@ -1795,16 +1814,27 @@ class LiveList extends MarkdownRenderChild {
       tr.addEventListener('click', (e) => { if (Keymap.isModEvent(e)) { e.preventDefault(); e.stopPropagation(); this.openRow(r); } }, { capture: true });
       const words = L.plain(r.text);
       const td = tr.createEl('td', { cls: `lw-bt-first ${words ? 'is-words' : 'is-empty'}`, text: words || 'Empty', attr: { 'data-cell': cellKey(r, 0) } });
-      press(td, () => this.type(td, r.text, 'Title', (v) => this.saveTitle(r, q.type, v)));
+      press(td, () => this.type(td, r.text, 'Title', (v) => (r.pending = this.saveTitle(r, q, v))));
+      // A phone has no Cmd+click: a button opens the row's note.
+      if (Platform.isMobile) { td.addClass('has-open'); const b = td.createSpan({ cls: 'clickable-icon lw-bt-open', attr: { role: 'button', 'aria-label': `Open ${r.note}` } }); setIcon(b, 'arrow-up-right'); press(b, () => this.openRow(r)); }
       fields.forEach((fd, i) => this.drawCell(tr, r, q.type, fd, i));
       tr.createEl('td');
     }
-    const fresh = body.createEl('tr', { cls: 'lw-bt-new' }).createEl('td', { attr: { colspan: String(fields.length + 2), 'data-cell': 'new', 'aria-label': 'Add a row' } });
+    if (isNote(this.sourcePath)) this.drawNew(body, q);
+    this.drawTotals(table, q, rows);
+  }
+  /** @param {HTMLElement} body @param {import('./logic').BtQuery} q */
+  drawNew(body, q) {
+    const fresh = body.createEl('tr', { cls: 'lw-bt-new' }).createEl('td', { attr: { colspan: String(q.type.fields.length + 2), 'data-cell': 'new', 'aria-label': 'Add a row' } });
     const s = fresh.createSpan({ cls: 'lw-bt-th' });
     setIcon(s.createSpan({ cls: 'lw-bt-kind' }), 'plus');
     s.appendText('New');
     press(fresh, () => this.addRow(q));
-    // Sum and Average of the rows shown (criterion 8).
+  }
+  // Sum and Average of the rows shown (criterion 8).
+  /** @param {HTMLElement} table @param {import('./logic').BtQuery} q @param {TableRow[]} rows */
+  drawTotals(table, q, rows) {
+    const fields = q.type.fields;
     if (!fields.some((f) => f.kind === 'number')) return;
     const tot = table.createEl('tfoot').createEl('tr');
     tot.createEl('td');
@@ -1835,13 +1865,16 @@ class LiveList extends MarkdownRenderChild {
       td.toggleClass('is-words', fd.kind === 'text');
       if (fd.kind === 'number') { td.addClass('is-bad'); td.setAttr('aria-label', `${L.plain(v)}: not a number, left out of the totals`); }
     }
-    press(td, (e) => {
+    press(td, async (e) => {
+      // The Title just typed may still be making this row's note.
+      if (type.where === 'folder' && !r.dest) await r.pending;
       if (type.where === 'folder' && !r.dest) { new Notice(`${type.name} fields live in its own note. Write this row's Title first.`); return; }
-      const save = (/** @type {string | null} */ val) => { this.saveField(r, type, fd, val).then((ok) => this.saved(ok, cellKey(r, i + 1))).catch((err) => failed('table cell', err)); };
-      if (isTyped(fd)) this.type(td, v, fd.name, (val) => this.saveField(r, type, fd, val));
+      const val = r.fields[low(fd.name)];
+      const save = (/** @type {string | null} */ to) => { this.saveField(r, type, fd, to).then((ok) => this.saved(ok, cellKey(r, i + 1))).catch((err) => failed('table cell', err)); };
+      if (isTyped(fd)) this.type(td, val, fd.name, (to) => this.saveField(r, type, fd, to));
       // A property keeps Obsidian's own date form; a field line links the day's note, as the @ menu's dates do.
-      else if (fd.kind === 'date') new DatePickModal(this.b.app, day || dayOf(new Date()), (d) => save(type.where === 'folder' ? d : this.b.dayLink(d)), v.trim() ? () => save(null) : undefined).open();
-      else this.b.pickValue(menuEvent(e, td), fd, save);
+      else if (fd.kind === 'date') new DatePickModal(this.b.app, this.b.dayOfValue(val) || dayOf(new Date()), (d) => save(type.where === 'folder' ? d : this.b.dayLink(d)), val.trim() ? () => save(null) : undefined).open();
+      else this.b.pickValue(menuEvent(/** @type {MouseEvent | KeyboardEvent} */ (e), td), fd, save);
     });
   }
   // A text box in place of the cell (criterion 6): Enter or a click elsewhere saves, Esc cancels.
@@ -1864,7 +1897,8 @@ class LiveList extends MarkdownRenderChild {
       this.editing = false;
       if (!keep || v === value.trim()) { if (stay) this.focusOn = key; this.drawSoon(0); return; }
       cell.setText(v);
-      save(v).then((ok) => this.saved(ok, stay ? key : '')).catch((e) => { failed('table cell', e); this.drawSoon(0); });
+      this.saving++;
+      save(v).finally(() => { this.saving--; }).then((ok) => this.saved(ok, stay ? key : '')).catch((e) => { failed('table cell', e); this.drawSoon(0); });
     };
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
@@ -1885,38 +1919,68 @@ class LiveList extends MarkdownRenderChild {
     // A property is drawn once Obsidian has read it (noteChanged), or the old value would flash.
     this.drawSoon(ok && this.wrote ? 500 : 0);
   }
-  /** @param {string} path @param {(lines: string[]) => import('./logic').Change | null} make */
-  edit(path, make) { this.undoIn = this.b.editorOf(path); return this.b.editNote(path, make); }
+  // One change to a note. The rows drawn from it follow: a cell opened before the redraw still knows its bullet.
+  /** @param {string} path @param {BtType} type @param {(lines: string[]) => import('./logic').Change | null} make */
+  async edit(path, type, make) {
+    this.undoIn = this.b.editorOf(path);
+    /** @type {ReturnType<typeof L.followRows<TableRow>>} */
+    let moved = [];
+    const ok = await this.b.editNote(path, (lines) => {
+      const c = make(lines);
+      moved = c ? L.followRows(this.rows.filter((r) => r.path === path), lines, c, type) : [];
+      return c;
+    });
+    if (ok) for (const { row, now } of moved) { row.line = now.line; row.raw = now.raw; row.under = now.under; row.nth = now.nth; row.twins = now.twins; row.alike = now.alike; row.text = now.text; }
+    return ok;
+  }
   // A field's new value: on the bullet's own field line, or in the property of its note. null clears.
   /** @param {TableRow} r @param {BtType} type @param {BtField} fd @param {string | null} val */
   async saveField(r, type, fd, val) {
+    await r.pending;
+    const k = low(fd.name);
+    const to = (/** @type {string} */ old) => (fd.kind === 'link' ? L.addLink(old, val) : val || '');
     if (type.where === 'folder') {
       if (!r.dest) return false;
       this.wrote = r.dest.path;
       this.undoIn = this.b.editorOf(r.dest.path);
       await this.b.app.fileManager.processFrontMatter(r.dest, (m) => { if (isTyped(fd)) this.b.writeTyped(m, fd, val || ''); else this.b.writeProp(m, fd, val); });
+      r.fields[k] = to(r.fields[k]);
       return true;
     }
-    return this.edit(r.path, (lines) => { const i = L.findRow(lines, r); return i < 0 ? null : L.fieldChange(lines, i, fd.name, (old) => (fd.kind === 'link' ? L.addLink(old, val) : val || '')); });
+    const ok = await this.edit(r.path, type, (lines) => { const at = L.findRow(L.rowsIn(lines.join('\n'), type), r); return at && L.fieldChange(lines, at.line, fd.name, to); });
+    if (ok) r.fields[k] = to(r.fields[k]);
+    return ok;
   }
   // The bullet's words. A type with its own notes: words that link none of them name one, as the # menu does.
-  /** @param {TableRow} r @param {BtType} type @param {string} v */
-  async saveTitle(r, type, v) {
+  /** @param {TableRow} r @param {import('./logic').BtQuery} q @param {string} v */
+  async saveTitle(r, q, v) {
+    const type = q.type;
     let words = v;
-    if (type.where === 'folder' && v && !this.b.ownDest(v, type, r.path)) {
+    let dest = type.where === 'folder' ? this.b.ownDest(v, type, r.path) : null;
+    if (type.where === 'folder' && v && !dest) {
       const name = cleanName(L.plain(v));
       const own = name ? await this.b.ownNote(type, name) : null;
       if (!own) return true; // cancelled, or ownNote said why
+      dest = own.f;
       words = `[[${this.b.app.metadataCache.fileToLinktext(own.f, r.path, true)}${low(own.f.basename) === low(name) ? '' : `|${name}`}]]`;
-      if (own.made) new Notice(`Made ${own.f.basename} in ${own.folder}.`);
+      if (own.made) {
+        // The table's own where lines hold for the new note too, or its row would drop out of the table.
+        const start = L.whereValues(q.where, type.fields);
+        const set = type.fields.filter((fd) => L.own(start, low(fd.name)));
+        this.wrote = own.f.path;
+        if (set.length) await this.b.app.fileManager.processFrontMatter(own.f, (m) => { for (const fd of set) this.b.writeTyped(m, fd, start[low(fd.name)]); });
+        new Notice(`Made ${own.f.basename} in ${own.folder}.`);
+      }
     }
-    return this.edit(r.path, (lines) => { const i = L.findRow(lines, r); return i < 0 ? null : L.titleChange(lines, i, words); });
+    const ok = await this.edit(r.path, type, (lines) => { const at = L.findRow(L.rowsIn(lines.join('\n'), type), r); return at && L.titleChange(lines, at.line, words); });
+    if (ok && type.where === 'folder') { r.dest = dest; r.fields = this.propsOf(dest, type); }
+    return ok;
   }
   // "- #Type" at the end of this note, then its Title opens for typing (criterion 5).
   /** @param {import('./logic').BtQuery} q */
   async addRow(q) {
-    const ok = await this.edit(this.sourcePath, (lines) => {
-      const row = L.rowChange(lines, q.type, L.whereValues(q.where));
+    const ok = await this.edit(this.sourcePath, q.type, (lines) => {
+      const row = L.rowChange(lines, q.type, L.whereValues(q.where, q.type.fields));
       this.openOn = cellKey({ path: this.sourcePath, line: row.line }, 0);
       return row.change;
     });
@@ -1925,10 +1989,12 @@ class LiveList extends MarkdownRenderChild {
   // One line of the block's own text; Obsidian then draws the block again.
   /** @param {string} key @param {string} val */
   async setSource(key, val) {
+    if (!isNote(this.sourcePath)) { new Notice('This table is not in a note (a canvas card, for example), so its title, sorting and options cannot be changed here.'); return true; }
     const info = this.ctx.getSectionInfo(this.containerEl);
     const next = L.setQueryLine(this.src, key, val);
-    const ok = await this.edit(this.sourcePath, (lines) => L.blockChange(lines, this.src, info ? info.lineStart : -1, next));
-    if (!ok) new Notice("The table's own lines were not found in this note, so nothing was changed.");
+    this.undoIn = this.b.editorOf(this.sourcePath);
+    const ok = await this.b.editNote(this.sourcePath, (lines) => L.blockChange(lines, this.src, info ? info.lineStart : -1, info ? info.lineEnd : -1, next));
+    if (!ok) new Notice("The table's own lines were not found in this note, or another table there reads the same, so nothing was changed.");
     return true;
   }
   // In this tab when the row is in this note, else in a new one, so the table stays open.

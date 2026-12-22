@@ -82,6 +82,8 @@ li.lw-bt-fieldli > .list-bullet { visibility: hidden; }
 .lw-bt-list .lw-bt-scroll .lw-bt-table td.is-bad { outline: 2px solid var(--text-warning); outline-offset: -3px; }
 .lw-bt-list .lw-bt-scroll .lw-bt-table td.is-editing { padding: 2px 5px; }
 .lw-bt-first { font-weight: var(--font-medium); }
+.lw-bt-list .lw-bt-scroll .lw-bt-table td.has-open:not(.is-editing) { position: relative; padding-right: 36px; }
+.lw-bt-open { position: absolute; top: 4px; right: 4px; padding: 4px; --icon-size: 16px; }
 .lw-bt-th { display: inline-flex; align-items: center; gap: 6px; }
 .lw-bt-kind { display: inline-flex; flex: none; --icon-size: 14px; }
 .lw-bt-kind svg { width: var(--icon-size); height: var(--icon-size); }

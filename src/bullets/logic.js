@@ -319,6 +319,10 @@ function noteLinkFor(body, links, folder) {
   return links.find((l) => inFolder(l.path, folder)) || (links.length === 1 && body.slice(links[0].from, links[0].to) === body.trim() ? links[0] : null);
 }
 
+// A type with its old name kept as another name, so bullets and tables written with it still count.
+/** @param {BtType} type @param {string} old @returns {BtType} */
+const keepName = (type, old) => ([type.name, ...type.aliases].some((n) => low(n) === low(old)) ? type : { ...type, aliases: [...type.aliases, old] });
+
 // A type renamed from `from` to `to`: every field set to "Link to" it follows the new name (criterion 18).
 /** @param {BtType[]} types @param {string} from @param {string} to @returns {BtType[]} */
 function renameLinks(types, from, to) {
@@ -440,14 +444,15 @@ const propKey = (name) => low(name).replace(/\s+/g, '_');
 
 /** @typedef {{ field: string, not: boolean, value: string }} BtWhere */
 /** @typedef {{ field: string, desc: boolean }} BtSort */
-/** @typedef {{ type: BtType, where: BtWhere[], project: boolean, note: boolean, title: string, sort: BtSort | null }} BtQuery */
+/** @typedef {{ type: BtType, where: BtWhere[], project: boolean, note: boolean, title: string, sort: BtSort | null, dropped: string[] }} BtQuery */
 
 // The block's lines -> the query, or { error } in plain words.
 /** @param {string} src @param {BtType[]} types @returns {BtQuery | { error: string }} */
 function parseQuery(src, types) {
   const names = () => { const n = [TASK, ...types.map((t) => t.name)]; return n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}` : n[0]; };
   /** @type {Partial<BtQuery> & { where: BtWhere[] }} */
-  const q = { where: [], project: false, note: false, title: '', sort: null };
+  const q = { where: [], project: false, note: false, title: '' };
+  let sortBy = '';
   let typeName = '';
   for (const raw of src.split('\n')) {
     const line = raw.trim();
@@ -468,8 +473,7 @@ function parseQuery(src, types) {
       if (!/^(this( one| note)?|yes)$/i.test(val)) return { error: `"note: ${val}" is not understood. Write "note: this one" for the bullets in this note only.` };
       q.note = true;
     } else if (key === 'sort') {
-      const s = /^(.*?)(\s+(desc|descending|z to a|newest first))?$/i.exec(val);
-      q.sort = val ? { field: /** @type {RegExpExecArray} */ (s)[1].trim(), desc: !!(/** @type {RegExpExecArray} */ (s)[2]) } : null;
+      sortBy = val;
     } else return { error: `"${m[1]}:" is not something the list knows. Use type:, title:, where:, project:, note: or sort:.` };
   }
   if (!typeName) return { error: `Say which type to list, for example "type: Decision". Your types are ${names()}.` };
@@ -477,14 +481,34 @@ function parseQuery(src, types) {
   const type = typeFor(types, typeName);
   if (!type || type === TASK) return { error: `There is no type called ${typeName}. Your types are ${names()}.` };
   const fieldNames = ['bullet', 'note', ...type.fields.map((f) => low(f.name))];
-  for (const w of q.where) {
-    if (!fieldNames.includes(low(w.field))) return { error: `${type.name} has no field called ${w.field}. Its fields are ${type.fields.map((f) => f.name).join(', ') || 'none yet'}.` };
+  // A field renamed or removed since takes its where or sort line with it, not the whole table; the table's top row says so.
+  /** @type {string[]} */
+  const dropped = [];
+  const where = q.where.filter((w) => fieldNames.includes(low(w.field)) || !dropped.push(w.field));
+  for (const w of where) {
     // "Final is not yet": a choice that itself starts with "not" is the value, not "is not" + "yet".
     const f = type.fields.find((x) => low(x.name) === low(w.field));
     if (w.not && f && (f.options || []).some((o) => low(o) === low(`not ${w.value}`))) { w.not = false; w.value = `not ${w.value}`; }
   }
-  if (q.sort && q.sort.field && !fieldNames.includes(low(q.sort.field))) return { error: `Can't sort by ${q.sort.field}: ${type.name} has no field by that name.` };
-  return { type, where: q.where, project: !!q.project, note: !!q.note, title: q.title || '', sort: q.sort && q.sort.field ? q.sort : null };
+  const sort = sortFrom(sortBy, fieldNames);
+  if (sortBy && !sort) dropped.push(sortBy);
+  return { type, where, project: !!q.project, note: !!q.note, title: q.title || '', sort, dropped };
+}
+
+const DOWN = ['desc', 'descending', 'z to a', 'newest first'];
+// "Publish desc" -> Publish, reversed. A field really called "Meta desc" is that field, not Meta reversed. null: no such field.
+/** @param {string} val @param {string[]} names in lower case @returns {BtSort | null} */
+function sortFrom(val, names) {
+  if (names.includes(low(val))) return { field: val, desc: false };
+  const m = /^(.+?)\s+(desc|descending|z to a|newest first)$/i.exec(val);
+  return m && names.includes(low(m[1])) ? { field: m[1].trim(), desc: true } : null;
+}
+// The same written, with a direction word that sortFrom does not read as part of another field's name.
+/** @param {BtSort | null} sort @param {string[]} names */
+function sortText(sort, names) {
+  if (!sort) return '';
+  const taken = names.map(low);
+  return sort.desc ? `${sort.field} ${DOWN.find((w) => !taken.includes(low(`${sort.field} ${w}`))) || DOWN[0]}` : sort.field;
 }
 
 // A row's value by name; a field the type really has wins over the built-in "bullet" and "note".
@@ -493,12 +517,13 @@ const rowValue = (row, k) => (own(row.fields, k) ? row.fields[k] : k === 'bullet
 
 // A row passes every where line. "is empty" / "is not empty" test for a value at all; otherwise the
 // value is compared as text, any case, links shown as their name.
-/** @param {{ text: string, note: string, fields: Record<string, string> }} row @param {BtWhere[]} where */
-function rowMatches(row, where) {
+/** @param {{ text: string, note: string, fields: Record<string, string> }} row @param {BtWhere[]} where @param {BtField[]} [fields] a Number field is compared as a number (1,240 is 1240) */
+function rowMatches(row, where, fields = []) {
   return where.every((w) => {
     const k = low(w.field);
     const v = low(plain(rowValue(row, k)));
-    const hit = low(w.value) === 'empty' ? v === '' : v === low(plain(w.value));
+    const n = fields.some((f) => f.kind === 'number' && low(f.name) === k) ? parseNumber(w.value) : null;
+    const hit = low(w.value) === 'empty' ? v === '' : n !== null ? parseNumber(v) === n : v === low(plain(w.value));
     return w.not ? !hit : hit;
   });
 }
@@ -565,27 +590,73 @@ const tableBlock = (title, type) => `\`\`\`lifeworld-bullets\n${title ? `title: 
 function applyChange(lines, c) {
   return [...lines.slice(0, c.from.line), lines[c.from.line].slice(0, c.from.ch) + c.text + lines[c.to.line].slice(c.to.ch), ...lines.slice(c.to.line + 1)].join('\n');
 }
-// The block holding `src` gets `next`; with two blocks alike, the one at line `near`. null: not found.
-/** @param {string[]} lines @param {string} src @param {number} near @param {string} next @returns {Change | null} */
-function blockChange(lines, src, near, next) {
-  /** @type {Change | null} */
-  let hit = null;
-  let fence = ''; let start = -1;
+// The block holding `src` gets `next`; its lines may sit in a callout, quote or list ("> "), which is kept. Blocks alike:
+// the one the section (lines from..to) starts with, or the only one in it. null: not found, or no telling which.
+/** @param {string[]} lines @param {string} src @param {number} from @param {number} to @param {string} next @returns {Change | null} */
+function blockChange(lines, src, from, to, next) {
+  /** @type {{ start: number, end: number, pre: string }[]} */
+  const hits = [];
+  let fence = '';
   for (let i = 0; i < lines.length; i++) {
     const was = fence;
     fence = fenceAfter(fence, lines[i]);
-    if (!was && fence) start = i;
-    else if (was && !fence && i > start + 1 && /^\s*[`~]{3,}\s*lifeworld-bullets\s*$/.test(lines[start])
-      && lines.slice(start + 1, i).join('\n').trimEnd() === src.trimEnd() && (!hit || start === near)) hit = { from: { line: start + 1, ch: 0 }, to: { line: i - 1, ch: lines[i - 1].length }, text: next };
+    const m = was ? null : /^([\s>]*)[`~]{3,}\s*lifeworld-bullets\s*$/.exec(lines[i]);
+    if (!m) continue;
+    const pre = m[1]; const bare = pre.trimEnd();
+    const inner = (/** @type {string} */ l) => (l.startsWith(pre) ? l.slice(pre.length) : bare && l.trimEnd() === bare ? '' : l.trim() ? null : '');
+    let open = fenceAfter('', lines[i].slice(pre.length));
+    const body = [];
+    let j = i + 1;
+    for (; j < lines.length; j++) {
+      const l = inner(lines[j]);
+      if (l === null) break;
+      open = fenceAfter(open, l);
+      if (!open) break;
+      body.push(l);
+    }
+    if (!open && body.length && body.join('\n').trimEnd() === src.trimEnd()) hits.push({ start: i, end: j, pre });
   }
-  return hit;
+  const near = hits.filter((h) => h.start >= from && h.start <= to);
+  const hit = hits.length === 1 ? hits[0] : hits.find((h) => h.start === from) || (near.length === 1 ? near[0] : null);
+  return hit && { from: { line: hit.start + 1, ch: 0 }, to: { line: hit.end - 1, ch: lines[hit.end - 1].length }, text: next.split('\n').map((l) => hit.pre + l).join('\n') };
 }
-// A row's line now: where it was, or the only line that reads the same. -1: changed or gone.
-/** @param {string[]} lines @param {{ line: number, raw: string }} row */
-function findRow(lines, row) {
-  if (lines[row.line] === row.raw) return row.line;
-  const at = lines.indexOf(row.raw);
-  return at >= 0 && lines.indexOf(row.raw, at + 1) < 0 ? at : -1;
+// Each bullet of the type with what tells it from others that read the same: the lines under it, and which of them it is.
+/** @typedef {{ line: number, raw: string, under: string, nth: number, twins: number, alike: number }} RowPlace */
+/** @param {string} text @param {BtType} type */
+function rowsIn(text, type) {
+  const lines = text.split('\n');
+  const rows = bulletsIn(text, type);
+  const full = rows.map((r) => {
+    let end = r.line + 1;
+    while (end < lines.length && lines[end].trim() && depthOf(lines[end]) > depthOf(r.raw)) end++;
+    return { ...r, under: lines.slice(r.line + 1, end).join('\n') };
+  });
+  return full.map((r) => {
+    const twins = full.filter((x) => x.raw === r.raw);
+    return { ...r, nth: twins.indexOf(r), twins: twins.length, alike: twins.filter((x) => x.under === r.under).length };
+  });
+}
+// Where a row's bullet is now, or null when it changed, is gone, or could be another that reads the same: then nothing is written.
+/** @template {RowPlace} R @param {R[]} rows the note's rows now (rowsIn) @param {RowPlace} row @returns {R | null} */
+function findRow(rows, row) {
+  const same = rows.filter((x) => x.raw === row.raw);
+  if (same.length !== row.twins) return null;
+  if (same.length === 1 || same[row.nth].under === row.under) return same[row.nth];
+  // The lines under it tell it apart only if they did so when it was drawn.
+  const hits = row.alike === 1 ? same.filter((x) => x.under === row.under) : [];
+  return hits.length === 1 ? hits[0] : null;
+}
+// Where each drawn row's bullet is after a change to its note, so a cell opened before the redraw still writes to its own bullet.
+/** @template {RowPlace} R @param {R[]} rows of this note @param {string[]} lines before the change @param {Change} c @param {BtType} type */
+function followRows(rows, lines, c, type) {
+  const before = rowsIn(lines.join('\n'), type);
+  const after = rowsIn(applyChange(lines, c), type);
+  const grown = c.text.split('\n').length - 1 - (c.to.line - c.from.line);
+  return rows.flatMap((row) => {
+    const was = findRow(before, row);
+    const now = was && after.find((x) => x.line === was.line + (was.line > c.from.line ? grown : 0));
+    return now ? [{ row, now }] : [];
+  });
 }
 // The bullet's words, between its marker and its #Type.
 /** @param {string[]} lines @param {number} i @param {string} words @returns {Change | null} */
@@ -612,18 +683,27 @@ function fieldChange(lines, i, name, to) {
   return { from: pos, to: pos, text: `\n${kid && kid.depth > head.depth ? kid.indent : childIndent(head.indent)}- ${name}:: ${to('')}` };
 }
 // A new row (criterion 5): "- #Type" and its field lines after the note's last words, blank lines under it as gapAfter leaves.
+// A code block left open at the end swallows all below it, so the row goes above that.
 /** @param {string[]} lines @param {BtType} type @param {Record<string, string>} values @returns {{ line: number, change: Change }} */
 function rowChange(lines, type, values) {
-  let last = lines.length - 1;
-  while (last > 0 && !lines[last].trim()) last--;
+  let fence = ''; let open = lines.length;
+  lines.forEach((l, i) => { const was = fence; fence = fenceAfter(fence, l); if (!was && fence) open = i; });
+  const end = fence ? open : lines.length;
+  const blank = fence ? 1 : 2;
+  const row = [`- #${type.name}`, ...(type.where === 'note' ? fieldLinesFor(type, '', [], values) : [])].join('\n');
+  let last = end - 1;
+  while (last >= 0 && !lines[last].trim()) last--;
+  if (last < 0) return { line: 0, change: { from: { line: 0, ch: 0 }, to: { line: 0, ch: 0 }, text: `${row}\n\n` } };
   const gap = listLine(lines[last]) ? '\n' : '\n\n';
   const pos = { line: last, ch: lines[last].length };
-  const row = [`- #${type.name}`, ...(type.where === 'note' ? fieldLinesFor(type, '', [], values) : [])].join('\n');
-  return { line: last + gap.length, change: { from: pos, to: pos, text: gap + row + '\n'.repeat(Math.max(0, 3 - (lines.length - last))) } };
+  return { line: last + gap.length, change: { from: pos, to: pos, text: gap + row + '\n'.repeat(Math.max(0, blank + 1 - (end - last))) } };
 }
-// What a new row starts with, so it passes the table's own "where: Status is Draft" lines.
-/** @param {BtWhere[]} where @returns {Record<string, string>} */
-const whereValues = (where) => Object.fromEntries(where.filter((w) => !w.not && low(w.value) !== 'empty').map((w) => [low(w.field), w.value]));
+// What a new row starts with, so it passes the table's own "where: Status is Draft" lines; a link field gets a link.
+/** @param {BtWhere[]} where @param {BtField[]} fields @returns {Record<string, string>} */
+const whereValues = (where, fields) => Object.fromEntries(where.filter((w) => !w.not && low(w.value) !== 'empty').map((w) => {
+  const link = fields.some((f) => f.kind === 'link' && low(f.name) === low(w.field)) && !/[[\],|]/.test(w.value);
+  return [low(w.field), link ? `[[${w.value}]]` : w.value];
+}));
 
 /* ---- dates in a line (date-shortcut job, approved mockup-date-shortcut.html) ------------------------------ */
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -688,4 +768,4 @@ function initials(name) {
   return (Array.from(w[0])[0] + Array.from(w[w.length - 1])[0]).toUpperCase();
 }
 
-export { own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, findRow, titleChange, fieldChange, rowChange, whereValues, initials, MONTHS, dayText, chipText, dateMenu, datesFor };
+export { own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, MONTHS, dayText, chipText, dateMenu, datesFor };
