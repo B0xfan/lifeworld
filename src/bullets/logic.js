@@ -444,7 +444,7 @@ const propKey = (name) => low(name).replace(/\s+/g, '_');
 
 /** @typedef {{ field: string, not: boolean, value: string }} BtWhere */
 /** @typedef {{ field: string, desc: boolean }} BtSort */
-/** @typedef {{ type: BtType, where: BtWhere[], project: boolean, note: boolean, title: string, sort: BtSort | null, dropped: string[] }} BtQuery */
+/** @typedef {{ type: BtType, where: BtWhere[], project: boolean, note: boolean, title: string, sort: BtSort | null, dropped: string[], widths: Record<string, number> }} BtQuery */
 
 // The block's lines -> the query, or { error } in plain words.
 /** @param {string} src @param {BtType[]} types @returns {BtQuery | { error: string }} */
@@ -454,11 +454,12 @@ function parseQuery(src, types) {
   const q = { where: [], project: false, note: false, title: '' };
   let sortBy = '';
   let typeName = '';
+  let widthsLine = '';
   for (const raw of src.split('\n')) {
     const line = raw.trim();
     if (!line || line.startsWith('//')) continue;
     const m = /^([a-z]+)\s*:\s*(.*)$/i.exec(line);
-    if (!m) return { error: `This line is not understood: "${line}". Each line starts with type:, title:, where:, project:, note: or sort:.` };
+    if (!m) return { error: `This line is not understood: "${line}". Each line starts with type:, title:, where:, project:, note:, sort: or widths:.` };
     const key = low(m[1]); const val = m[2].trim();
     if (key === 'type') typeName = val.replace(/^#/, '');
     else if (key === 'title') q.title = val;
@@ -474,7 +475,8 @@ function parseQuery(src, types) {
       q.note = true;
     } else if (key === 'sort') {
       sortBy = val;
-    } else return { error: `"${m[1]}:" is not something the list knows. Use type:, title:, where:, project:, note: or sort:.` };
+    } else if (key === 'widths') widthsLine += `,${val}`;
+    else return { error: `"${m[1]}:" is not something the list knows. Use type:, title:, where:, project:, note:, sort: or widths:.` };
   }
   if (!typeName) return { error: `Say which type to list, for example "type: Decision". Your types are ${names()}.` };
   if (low(typeName) === TASK) return { error: 'Tasks have their own lists in Today, the Planner and Projects. Pick another type here.' };
@@ -492,8 +494,29 @@ function parseQuery(src, types) {
   }
   const sort = sortFrom(sortBy, fieldNames);
   if (sortBy && !sort) dropped.push(sortBy);
-  return { type, where, project: !!q.project, note: !!q.note, title: q.title || '', sort, dropped };
+  const widths = parseWidths(widthsLine, ['title', ...type.fields.map((f) => low(f.name))]);
+  return { type, where, project: !!q.project, note: !!q.note, title: q.title || '', sort, dropped, widths };
 }
+// Column widths a person dragged: "widths: Title 240, From 120" (pixels), for the table's columns (names, lower case).
+// A name may hold a comma ("Cost, USD 120"), so pieces are joined until they make a column's name; the rest is skipped.
+/** @param {string} val @param {string[]} names @returns {Record<string, number>} */
+function parseWidths(val, names) {
+  /** @type {Record<string, number>} */
+  const out = {};
+  const parts = val.split(',');
+  let start = 0;
+  for (let j = 0; j < parts.length; j++) {
+    for (let i = start; i <= j; i++) {
+      const m = /^(.*\S)\s+(\d+)$/.exec(parts.slice(i, j + 1).join(',').trim());
+      if (m && names.includes(low(m[1]))) { out[low(m[1])] = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Number(m[2]))); start = j + 1; break; }
+    }
+  }
+  return out;
+}
+const MIN_WIDTH = 48; const MAX_WIDTH = 1200;
+// The widths line for these columns, in table order; a column with no width of its own is left out.
+/** @param {string[]} names @param {Record<string, number>} widths */
+const widthsText = (names, widths) => names.filter((n) => widths[low(n)]).map((n) => `${n} ${widths[low(n)]}`).join(', ');
 
 const DOWN = ['desc', 'descending', 'z to a', 'newest first'];
 // "Publish desc" -> Publish, reversed. A field really called "Meta desc" is that field, not Meta reversed. null: no such field.
@@ -777,4 +800,4 @@ function initials(name) {
   return (Array.from(w[0])[0] + Array.from(w[w.length - 1])[0]).toUpperCase();
 }
 
-export { own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, MONTHS, dayText, chipText, dateMenu, datesFor };
+export { MIN_WIDTH, parseWidths, widthsText, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, MONTHS, dayText, chipText, dateMenu, datesFor };

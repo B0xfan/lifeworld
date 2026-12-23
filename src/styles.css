@@ -70,8 +70,9 @@ li.lw-bt-fieldli > .list-bullet { visibility: hidden; }
 .lw-bt-title input { width: 14em; max-width: 100%; height: auto; font: inherit; }
 .lw-bt-hint { color: var(--text-muted); font-size: var(--font-smaller); }
 .lw-bt-scroll { overflow-x: auto; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); }
-.lw-bt-list .lw-bt-scroll .lw-bt-table { width: 100%; margin: 0; border: 0; border-collapse: collapse; font-size: 0.92em; }
-.lw-bt-list .lw-bt-scroll .lw-bt-table :is(th, td) { padding: 6px 12px; border: 0; border-bottom: 1px solid var(--background-modifier-border); background: none; text-align: left; white-space: nowrap; cursor: var(--cursor); }
+.lw-bt-list .lw-bt-scroll .lw-bt-table { width: max(100%, var(--lw-bt-tw, 0px)); margin: 0; border: 0; border-collapse: collapse; table-layout: fixed; font-size: 0.92em; }
+.lw-bt-table col { width: var(--lw-bt-w, auto); }
+.lw-bt-list .lw-bt-scroll .lw-bt-table :is(th, td) { padding: 6px 12px; border: 0; border-bottom: 1px solid var(--background-modifier-border); background: none; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: var(--cursor); }
 .lw-bt-list .lw-bt-scroll .lw-bt-table :is(th + th, td + td) { border-left: 1px solid var(--background-modifier-border); }
 /* Themes restyle every note table's headers (capitals, wide spacing, a typewriter font): this table keeps its own. */
 .lw-bt-list .lw-bt-scroll .lw-bt-table th { background-color: var(--background-modifier-hover); color: var(--text-muted); font-family: inherit; font-size: 0.94em; font-weight: var(--font-medium); letter-spacing: normal; text-transform: none; }
@@ -79,19 +80,23 @@ li.lw-bt-fieldli > .list-bullet { visibility: hidden; }
 .lw-bt-list .lw-bt-scroll .lw-bt-table th.is-add { color: var(--text-faint); font-weight: var(--font-normal); }
 .lw-bt-list .lw-bt-scroll .lw-bt-table .is-number { text-align: right; font-variant-numeric: tabular-nums; }
 .lw-bt-list .lw-bt-scroll .lw-bt-table td.is-empty { color: var(--text-faint); font-weight: var(--font-normal); }
-.lw-bt-list .lw-bt-scroll .lw-bt-table td.is-words { min-width: 12em; white-space: normal; }
+.lw-bt-list .lw-bt-scroll .lw-bt-table td.is-words { white-space: normal; overflow-wrap: anywhere; }
 .lw-bt-list .lw-bt-scroll .lw-bt-table td.is-bad { outline: 2px solid var(--text-warning); outline-offset: -3px; }
 .lw-bt-list .lw-bt-scroll .lw-bt-table td.is-editing { padding: 2px 5px; }
 .lw-bt-first { font-weight: var(--font-medium); }
 .lw-bt-list .lw-bt-scroll .lw-bt-table td.has-open:not(.is-editing) { position: relative; padding-right: 36px; }
 .lw-bt-open { position: absolute; top: 4px; right: 4px; padding: 4px; --icon-size: 16px; }
 .lw-bt-th { display: inline-flex; align-items: center; gap: 6px; }
+/* A header's right edge drags its column wider or narrower. */
+.lw-bt-list .lw-bt-scroll .lw-bt-table th { position: relative; }
+.lw-bt-grip { position: absolute; top: 0; right: 0; bottom: 0; z-index: 1; width: 8px; cursor: col-resize; touch-action: none; }
+.lw-bt-grip:is(:hover, :focus-visible), .is-sizing > .lw-bt-grip { background: linear-gradient(var(--interactive-accent), var(--interactive-accent)) center / 2px 100% no-repeat; outline: none; }
 .lw-bt-kind { display: inline-flex; flex: none; --icon-size: 14px; }
 .lw-bt-kind svg { width: var(--icon-size); height: var(--icon-size); }
 .lw-bt-list-row:hover, .lw-bt-new:hover { background-color: var(--background-modifier-hover); }
 .lw-bt-list .lw-bt-scroll .lw-bt-table .lw-bt-new td { color: var(--text-faint); }
 .lw-bt-list .lw-bt-scroll .lw-bt-table tr:last-child td { border-bottom: 0; }
-.lw-bt-list .lw-bt-scroll .lw-bt-table tfoot td { border-top: 1px solid var(--background-modifier-border); color: var(--text-muted); font-size: 0.9em; cursor: default; }
+.lw-bt-list .lw-bt-scroll .lw-bt-table tfoot td { white-space: normal; border-top: 1px solid var(--background-modifier-border); color: var(--text-muted); font-size: 0.9em; cursor: default; }
 .lw-bt-list tfoot strong { color: var(--text-normal); font-weight: var(--font-semibold); }
 .lw-bt-list .is-editing input { box-sizing: border-box; width: 100%; min-width: 6em; height: auto; padding: 2px 6px; border: 2px solid var(--interactive-accent); border-radius: var(--radius-s); background-color: var(--background-primary); box-shadow: none; color: var(--text-normal); font-size: inherit; text-align: inherit; }
 .lw-bt-pill { display: inline-block; padding: 0 8px; border-radius: 10px; color: #fff; background-color: color-mix(in srgb, var(--lw-bt-c) 78%, #000); font-size: 0.9em; }

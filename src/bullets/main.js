@@ -46,6 +46,9 @@ const isTyped = (fd) => fd.kind === 'text' || fd.kind === 'number';
 /** @param {string} path */
 const isNote = (path) => /\.md$/i.test(path);
 const KIND_ICONS = { text: 'type', date: 'calendar', number: 'hash', choice: 'circle-check', link: 'link' };
+// A column's width until one is dragged (bullet table), and the Add column's least.
+const KIND_WIDTHS = { text: 180, date: 150, number: 130, choice: 150, link: 170 };
+const ADD_WIDTH = 90;
 /** @param {string} what @param {unknown} e */
 const failed = (what, e) => { console.error(`[LifeWorld] ${what}`, e); new Notice(`That did not work. ${e instanceof Error ? e.message : ''}`.trim()); };
 /** @param {string} s */
@@ -132,8 +135,9 @@ class Bullets {
   /** @param {import('obsidian').Editor} editor @param {number} line */
   inProperties(editor, line) {
     if (editor.getLine(0) !== '---') return false;
-    for (let i = 1; i < line; i++) if (editor.getLine(i) === '---') return false;
-    return true;
+    // A note opening with a plain divider (no closing ---) has no properties.
+    for (let i = 1; i < editor.lineCount(); i++) if (editor.getLine(i) === '---') return line <= i;
+    return false;
   }
   projects() { return PARTS['a4-projects'] || null; }
   /** @param {TFile | null} f */
@@ -1215,7 +1219,8 @@ class AtSuggest extends EditorSuggest {
     const today = dayOf(new Date());
     if (picked !== null) {
       // "@goal/bu": that type's notes (criterion 2, 3), "Add bu as a new Goal" when none is called that (criterion 4).
-      const t = listed.find((x) => (typeof x === 'string' ? low(picked) === x : [x.name, ...x.aliases].some((n) => low(n) === low(picked))));
+      // Date and Note first, so an own type also called so cannot hide them.
+      const t = listed.find((x) => typeof x === 'string' && low(picked) === x) || listed.find((x) => typeof x !== 'string' && [x.name, ...x.aliases].some((n) => low(n) === low(picked)));
       // "@12/30" is a date, not a type called 12.
       if (!t) return /\s$/.test(ctx.query) ? [] : L.datesFor(ctx.query, today).map((row) => /** @type {AtChoice} */ ({ kind: 'day', row }));
       if (t === 'date') {
@@ -1655,6 +1660,8 @@ class LiveList extends MarkdownRenderChild {
     this.saving = 0;
     // A press that has not become a click yet: a redraw now would take the pressed cell away.
     this.pressed = 0;
+    // A column edge being dragged holds redraws back too.
+    this.sizing = false;
     // The cell to put the keyboard back on after a redraw, and the row whose Title opens for typing (a new one).
     this.focusOn = '';
     this.openOn = '';
@@ -1685,7 +1692,7 @@ class LiveList extends MarkdownRenderChild {
     this.drawSafe();
   }
   drawSafe() {
-    if (this.editing || this.saving) return;
+    if (this.editing || this.saving || this.sizing) return;
     if (Date.now() - this.pressed < 400) { this.drawSoon(400); return; }
     this.draw().catch((e) => { console.error('[LifeWorld] live list', e); this.containerEl.empty(); this.containerEl.createDiv({ cls: 'lw-bt-error', text: 'This list could not be drawn. Details are in the developer console.' }); });
   }
@@ -1791,6 +1798,11 @@ class LiveList extends MarkdownRenderChild {
   /** @param {HTMLElement} table @param {import('./logic').BtQuery} q @param {TableRow[]} rows */
   drawTable(table, q, rows) {
     const fields = q.type.fields;
+    // Fixed column widths, as in Tana: each its dragged width or one for its kind; the Add column takes what is left.
+    const cols = table.createEl('colgroup');
+    /** @type {Map<string, number>} */
+    const now = new Map();
+    const fit = () => table.style.setProperty('--lw-bt-tw', `${[...now.values()].reduce((a, b) => a + b, ADD_WIDTH)}px`);
     const hr = table.createEl('thead').createEl('tr');
     /** @param {string} name @param {string} by @param {BtField['kind']} kind */
     const header = (name, by, kind) => {
@@ -1802,14 +1814,19 @@ class LiveList extends MarkdownRenderChild {
       s.appendText(name);
       if (on) setIcon(s.createSpan({ cls: 'lw-bt-kind' }), on.desc ? 'arrow-up' : 'arrow-down');
       press(th, () => { const n = L.nextSort(q.sort, by); return this.setSource('sort', L.sortText(n, [...fields.map((f) => f.name), 'bullet', 'note'])); });
+      const col = cols.createEl('col');
+      const size = (/** @type {number} */ w) => { now.set(name, w); col.style.setProperty('--lw-bt-w', `${w}px`); fit(); };
+      size(q.widths[low(name)] || (by === 'Bullet' ? 240 : KIND_WIDTHS[kind]));
+      if (isNote(this.sourcePath)) this.drawGrip(th, name, q, size, () => now.get(name) || 0);
     };
     header('Title', 'Bullet', 'text');
     for (const f of fields) header(f.name, f.name, f.kind);
-    const add = hr.createEl('th', { cls: 'is-add', attr: { 'data-cell': 'add', 'aria-label': 'Add a column' } });
+    const add = hr.createEl('th', { cls: 'is-add', attr: { 'data-cell': 'add', 'aria-label': 'Add column' } });
     const plus = add.createSpan({ cls: 'lw-bt-th' });
     setIcon(plus.createSpan({ cls: 'lw-bt-kind' }), 'plus');
     plus.appendText('Add');
     press(add, () => new ColumnModal(this.b, q.type, () => this.drawSoon(0)).open());
+    cols.createEl('col');
 
     const body = table.createEl('tbody');
     for (const r of rows) {
@@ -1826,6 +1843,42 @@ class LiveList extends MarkdownRenderChild {
     }
     if (isNote(this.sourcePath)) this.drawNew(body, q);
     this.drawTotals(table, q, rows);
+  }
+  // The edge of a header: drag it, or Left and Right arrows on it, to make the column wider or narrower; a double click
+  // gives the column back its usual width. The width is kept in the table's own lines.
+  /** @param {HTMLElement} th @param {string} name @param {import('./logic').BtQuery} q @param {(w: number) => void} size @param {() => number} width */
+  drawGrip(th, name, q, size, width) {
+    const grip = th.createDiv({ cls: 'lw-bt-grip', attr: { role: 'separator', 'aria-orientation': 'vertical', 'aria-label': `Width of ${name}`, tabindex: '0' } });
+    const save = (/** @type {number | null} */ w) => {
+      const widths = { ...q.widths, [low(name)]: w || 0 };
+      this.setSource('widths', L.widthsText(['Title', ...q.type.fields.map((f) => f.name)], widths)).catch((err) => failed('column width', err));
+    };
+    let from = 0;
+    grip.addEventListener('click', (e) => e.stopPropagation());
+    grip.addEventListener('dblclick', (e) => { e.stopPropagation(); if (q.widths[low(name)]) save(null); });
+    grip.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      grip.setPointerCapture(e.pointerId);
+      const x0 = e.clientX; from = width();
+      th.addClass('is-sizing'); this.sizing = true;
+      const move = (/** @type {PointerEvent} */ ev) => size(Math.max(L.MIN_WIDTH, Math.round(from + ev.clientX - x0)));
+      const up = () => {
+        grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+        th.removeClass('is-sizing'); this.sizing = false;
+        // from moves on, so the blur that follows does not save the same width again over the old lines.
+        if (width() !== from) { from = width(); save(from); } else this.drawSoon(0);
+      };
+      grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
+    });
+    grip.addEventListener('focus', () => { from = width(); });
+    grip.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault(); e.stopPropagation();
+      size(Math.max(L.MIN_WIDTH, width() + (e.key === 'ArrowRight' ? 16 : -16)));
+    });
+    // The keyboard's width is kept when it leaves the edge, so the table is not redrawn under it at each press.
+    grip.addEventListener('blur', () => { if (width() !== from) { from = width(); save(from); } });
   }
   /** @param {HTMLElement} body @param {import('./logic').BtQuery} q */
   drawNew(body, q) {

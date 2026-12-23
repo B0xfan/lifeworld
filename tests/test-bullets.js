@@ -370,6 +370,12 @@ assert.strictEqual(apply(quoted, L.blockChange(quoted.split('\n'), 'type: Post\n
 const listed = '- item\n  ```lifeworld-bullets\n  type: Post\n  ```';
 assert.strictEqual(apply(listed, L.blockChange(listed.split('\n'), 'type: Post', 1, 3, 'title: X\ntype: Post')), '- item\n  ```lifeworld-bullets\n  title: X\n  type: Post\n  ```');
 assert.strictEqual(L.blockChange(two.split('\n'), 'type: Post', -1, -1, 'x'), null, 'two alike and no telling which: nothing written');
+// Column widths: read from the block, and written back in table order (dragged edges).
+assert.deepStrictEqual(L.parseQuery('type: Post\nwidths: Title 240, Publish 20, Bad, Impressions 5000', [post]).widths, { title: 240, publish: L.MIN_WIDTH, impressions: 1200 }, 'too narrow or too wide is held in; a bad entry is skipped');
+assert.deepStrictEqual(L.parseQuery('type: Post', [post]).widths, {}, 'no widths line: every column its usual width');
+assert.deepStrictEqual(L.parseWidths('Cost, USD 120, Nope 90, Title 200', ['title', 'cost, usd']), { 'cost, usd': 120, title: 200 }, 'a name with a comma keeps its width; an unknown column is skipped');
+assert.strictEqual(L.widthsText(['Title', 'Status', 'Publish'], { publish: 120, title: 200, status: 0 }), 'Title 200, Publish 120', 'table order; a column given back its usual width is left out');
+assert.strictEqual(L.setQueryLine('type: Post\nwidths: Title 200', 'widths', ''), 'type: Post', 'every width given back: the line goes');
 // Delete table: the block goes, fences and all; the bullets and the rest of the note stay.
 const del = (s, src = 'type: Post', f = -1, t = -1) => apply(s, L.blockChange(s.split('\n'), src, f, t, null));
 assert.strictEqual(del('Ideas\n```lifeworld-bullets\ntype: Post\n```\n\n- Launch #Post\n'), 'Ideas\n\n- Launch #Post\n', 'just under a line of words');
