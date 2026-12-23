@@ -73,7 +73,8 @@ li.lw-bt-fieldli > .list-bullet { visibility: hidden; }
 .lw-bt-list .lw-bt-scroll .lw-bt-table { width: 100%; margin: 0; border: 0; border-collapse: collapse; font-size: 0.92em; }
 .lw-bt-list .lw-bt-scroll .lw-bt-table :is(th, td) { padding: 6px 12px; border: 0; border-bottom: 1px solid var(--background-modifier-border); background: none; text-align: left; white-space: nowrap; cursor: var(--cursor); }
 .lw-bt-list .lw-bt-scroll .lw-bt-table :is(th + th, td + td) { border-left: 1px solid var(--background-modifier-border); }
-.lw-bt-list .lw-bt-scroll .lw-bt-table th { background-color: var(--background-secondary); color: var(--text-muted); font-size: 0.94em; font-weight: var(--font-medium); }
+/* Themes restyle every note table's headers (capitals, wide spacing, a typewriter font): this table keeps its own. */
+.lw-bt-list .lw-bt-scroll .lw-bt-table th { background-color: var(--background-modifier-hover); color: var(--text-muted); font-family: inherit; font-size: 0.94em; font-weight: var(--font-medium); letter-spacing: normal; text-transform: none; }
 .lw-bt-list .lw-bt-scroll .lw-bt-table th:is([aria-sort="ascending"], [aria-sort="descending"]) { color: var(--text-normal); }
 .lw-bt-list .lw-bt-scroll .lw-bt-table th.is-add { color: var(--text-faint); font-weight: var(--font-normal); }
 .lw-bt-list .lw-bt-scroll .lw-bt-table .is-number { text-align: right; font-variant-numeric: tabular-nums; }
