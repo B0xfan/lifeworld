@@ -6,6 +6,7 @@
 
 import { Notice, Modal, Setting, EditorSuggest, SuggestModal, TFile, TFolder, Menu, FuzzySuggestModal, MarkdownRenderChild, MarkdownView, Keymap, Platform, setIcon, normalizePath, editorLivePreviewField, editorInfoField, moment } from 'obsidian';
 import * as L from './logic';
+import { confirmAction } from '../core/confirm';
 import { PARTS } from '../core/parts';
 import { understand, quickAddPlan } from '../core/quickadd';
 import { vaultFolders, dailyNotes } from '../core/vault';
@@ -1215,7 +1216,8 @@ class AtSuggest extends EditorSuggest {
     if (picked !== null) {
       // "@goal/bu": that type's notes (criterion 2, 3), "Add bu as a new Goal" when none is called that (criterion 4).
       const t = listed.find((x) => (typeof x === 'string' ? low(picked) === x : [x.name, ...x.aliases].some((n) => low(n) === low(picked))));
-      if (!t) return [];
+      // "@12/30" is a date, not a type called 12.
+      if (!t) return /\s$/.test(ctx.query) ? [] : L.datesFor(ctx.query, today).map((row) => /** @type {AtChoice} */ ({ kind: 'day', row }));
       if (t === 'date') {
         // "@Date/": the coming days and Pick a date… (date-shortcut criterion 2); "@Date/fri" the dates it can mean.
         const rows = q.trim() ? L.datesFor(q, today) : L.dateMenu(today);
@@ -1782,6 +1784,7 @@ class LiveList extends MarkdownRenderChild {
       m.addItem((it) => it.setTitle('Only this note').setIcon('file-text').setChecked(q.note).onClick(() => { this.setSource('note', q.note ? '' : 'this one').catch((err) => failed('only this note', err)); }));
       m.addSeparator();
       m.addItem((it) => it.setTitle(`Edit the #${q.type.name} type…`).setIcon('settings-2').onClick(() => new TypeModal(this.b, { edit: q.type, onDone: (t) => { if (t.name === q.type.name) this.drawSoon(0); else this.setSource('type', t.name).catch((err) => failed('rename type', err)); } }).open()));
+      if (isNote(this.sourcePath)) { m.addSeparator(); m.addItem((it) => it.setTitle('Delete table').setIcon('trash-2').onClick(() => { this.deleteTable(q).catch((err) => failed('delete table', err)); })); }
       m.showAtMouseEvent(menuEvent(e, head));
     });
   }
@@ -1794,7 +1797,8 @@ class LiveList extends MarkdownRenderChild {
       const on = q.sort && low(q.sort.field) === low(by) ? q.sort : null;
       const th = hr.createEl('th', { cls: kind === 'number' ? 'is-number' : '', attr: { 'data-cell': `sort:${by}`, 'aria-sort': on ? (on.desc ? 'descending' : 'ascending') : 'none' } });
       const s = th.createSpan({ cls: 'lw-bt-th' });
-      setIcon(s.createSpan({ cls: 'lw-bt-kind' }), KIND_ICONS[kind]);
+      // As in Tana: a plain text column shows only its name.
+      if (kind !== 'text') setIcon(s.createSpan({ cls: 'lw-bt-kind' }), KIND_ICONS[kind]);
       s.appendText(name);
       if (on) setIcon(s.createSpan({ cls: 'lw-bt-kind' }), on.desc ? 'arrow-up' : 'arrow-down');
       press(th, () => { const n = L.nextSort(q.sort, by); return this.setSource('sort', L.sortText(n, [...fields.map((f) => f.name), 'bullet', 'note'])); });
@@ -1996,6 +2000,14 @@ class LiveList extends MarkdownRenderChild {
     const ok = await this.b.editNote(this.sourcePath, (lines) => L.blockChange(lines, this.src, info ? info.lineStart : -1, info ? info.lineEnd : -1, next));
     if (!ok) new Notice("The table's own lines were not found in this note, or another table there reads the same, so nothing was changed.");
     return true;
+  }
+  // Only the table goes: its rows are bullets in notes and stay there.
+  /** @param {import('./logic').BtQuery} q */
+  async deleteTable(q) {
+    const name = q.title ? `the ${q.title} table` : `this #${q.type.name} table`;
+    if (!(await confirmAction(this.b.app, 'Delete table', `Delete ${name}? Its rows stay in your notes as bullets with their fields.`, 'Delete'))) return;
+    const info = this.ctx.getSectionInfo(this.containerEl);
+    if (!(await this.b.editNote(this.sourcePath, (lines) => L.blockChange(lines, this.src, info ? info.lineStart : -1, info ? info.lineEnd : -1, null)))) new Notice("The table's own lines were not found in this note, or another table there reads the same, so nothing was changed.");
   }
   // In this tab when the row is in this note, else in a new one, so the table stays open.
   /** @param {TableRow} r */

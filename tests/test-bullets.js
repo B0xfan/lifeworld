@@ -370,6 +370,15 @@ assert.strictEqual(apply(quoted, L.blockChange(quoted.split('\n'), 'type: Post\n
 const listed = '- item\n  ```lifeworld-bullets\n  type: Post\n  ```';
 assert.strictEqual(apply(listed, L.blockChange(listed.split('\n'), 'type: Post', 1, 3, 'title: X\ntype: Post')), '- item\n  ```lifeworld-bullets\n  title: X\n  type: Post\n  ```');
 assert.strictEqual(L.blockChange(two.split('\n'), 'type: Post', -1, -1, 'x'), null, 'two alike and no telling which: nothing written');
+// Delete table: the block goes, fences and all; the bullets and the rest of the note stay.
+const del = (s, src = 'type: Post', f = -1, t = -1) => apply(s, L.blockChange(s.split('\n'), src, f, t, null));
+assert.strictEqual(del('Ideas\n```lifeworld-bullets\ntype: Post\n```\n\n- Launch #Post\n'), 'Ideas\n\n- Launch #Post\n', 'just under a line of words');
+assert.strictEqual(del('Ideas\n\n```lifeworld-bullets\ntype: Post\n```\n\n- Launch #Post'), 'Ideas\n\n- Launch #Post', 'no double blank line left');
+assert.strictEqual(del('Ideas\n\n```lifeworld-bullets\ntype: Post\n```'), 'Ideas\n', 'at the end of the note');
+assert.strictEqual(del('```lifeworld-bullets\ntype: Post\n```'), '', 'the whole note');
+assert.strictEqual(del(quoted, 'type: Post\n'), '> [!note] Plan\n> after', 'in a callout');
+assert.strictEqual(del(two, 'type: Post', 4, 6), `${L.tableBlock('', 'Post')}\nwords`, 'the one asked for, of two alike');
+assert.strictEqual(L.blockChange(two.split('\n'), 'type: Post', -1, -1, null), null, 'two alike and no telling which: nothing deleted');
 // 10: a code block left open at the end does not swallow the new row.
 const leftOpen = 'words\n```js\nlet a;';
 const above = L.rowChange(leftOpen.split('\n'), post, {});

@@ -592,7 +592,8 @@ function applyChange(lines, c) {
 }
 // The block holding `src` gets `next`; its lines may sit in a callout, quote or list ("> "), which is kept. Blocks alike:
 // the one the section (lines from..to) starts with, or the only one in it. null: not found, or no telling which.
-/** @param {string[]} lines @param {string} src @param {number} from @param {number} to @param {string} next @returns {Change | null} */
+// next null takes the whole block out, fences too, and the blank line after it when one is also before it.
+/** @param {string[]} lines @param {string} src @param {number} from @param {number} to @param {string | null} next @returns {Change | null} */
 function blockChange(lines, src, from, to, next) {
   /** @type {{ start: number, end: number, pre: string }[]} */
   const hits = [];
@@ -618,7 +619,14 @@ function blockChange(lines, src, from, to, next) {
   }
   const near = hits.filter((h) => h.start >= from && h.start <= to);
   const hit = hits.length === 1 ? hits[0] : hits.find((h) => h.start === from) || (near.length === 1 ? near[0] : null);
-  return hit && { from: { line: hit.start + 1, ch: 0 }, to: { line: hit.end - 1, ch: lines[hit.end - 1].length }, text: next.split('\n').map((l) => hit.pre + l).join('\n') };
+  if (!hit) return null;
+  if (next === null) {
+    const blank = (/** @type {number} */ i) => i < 0 || i >= lines.length || !lines[i].trim();
+    const last = hit.end + (blank(hit.start - 1) && hit.end + 1 < lines.length && blank(hit.end + 1) ? 1 : 0);
+    if (last + 1 < lines.length) return { from: { line: hit.start, ch: 0 }, to: { line: last + 1, ch: 0 }, text: '' };
+    return hit.start ? { from: { line: hit.start - 1, ch: lines[hit.start - 1].length }, to: { line: last, ch: lines[last].length }, text: '' } : { from: { line: 0, ch: 0 }, to: { line: last, ch: lines[last].length }, text: '' };
+  }
+  return { from: { line: hit.start + 1, ch: 0 }, to: { line: hit.end - 1, ch: lines[hit.end - 1].length }, text: next.split('\n').map((l) => hit.pre + l).join('\n') };
 }
 // Each bullet of the type with what tells it from others that read the same: the lines under it, and which of them it is.
 /** @typedef {{ line: number, raw: string, under: string, nth: number, twins: number, alike: number }} RowPlace */
