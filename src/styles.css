@@ -63,7 +63,11 @@ li.lw-bt-fieldli { list-style: none; }
 li.lw-bt-fieldli > .list-bullet { visibility: hidden; }
 /* Person pill with an initials badge (the owner's 2026-10-16 picture). */
 .lw-bt-person { border-radius: var(--radius-s); padding: 0 6px 0 2px; background-color: color-mix(in srgb, var(--lw-bt-c) 16%, transparent); color: var(--lw-bt-c); text-decoration: none; }
+/* The theme's link color would win in Reading view and tables. */
+.markdown-rendered .lw-bt-person.internal-link { color: var(--lw-bt-c); }
 .lw-bt-badge { display: inline-grid; place-items: center; width: 1.6em; height: 1.6em; margin-right: 4px; border-radius: 50%; vertical-align: 0.05em; font-size: 0.65em; font-weight: var(--font-semibold); color: var(--text-on-accent); background-color: var(--lw-bt-c); text-decoration: none; }
+/* A company's icon in the same round badge as a person's initials. */
+.lw-bt-badge svg { width: 1.05em; height: 1.05em; stroke-width: 2.5px; }
 /* The live list block, a table (bullet-table job; mockup-bullet-table.html). */
 .lw-bt-list-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-4-2); margin-bottom: var(--size-4-2); }
 .lw-bt-title { color: var(--text-normal); font-size: 1.5em; font-weight: var(--font-bold); line-height: 1.2; cursor: text; }

@@ -57,14 +57,16 @@ function withSuggested(types) {
 /** @param {object} o @param {string} k */
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
-// A type's icon (Obsidian's Lucide names), from its name or other names; a plain note icon otherwise.
-const ICONS = /** @type {Record<string, string>} */ ({ task: 'check-square', person: 'user', meeting: 'calendar', journal: 'pen-line', project: 'folder', decision: 'scale',
-  goal: 'target', habit: 'repeat', topic: 'hash', video: 'film', movie: 'film', source: 'book-open', company: 'building-2', note: 'file-text', keyelement: 'gem' });
-/** @param {BtType | 'task' | 'note'} t */
+// A type's icon (Obsidian's Lucide names), from its name or other names.
+// Each built-in choice has its own icon (Meeting is not Date's calendar); a type without one gets a bookmark, not Note's page.
+const ICONS = /** @type {Record<string, string>} */ ({ task: 'check-square', person: 'user', meeting: 'users', journal: 'pen-line', project: 'folder', decision: 'scale',
+  goal: 'target', habit: 'repeat', topic: 'hash', video: 'film', movie: 'film', source: 'book-open', company: 'building-2', note: 'file-text', file: 'paperclip',
+  keyelement: 'gem', pricing: 'dollar-sign', price: 'dollar-sign' });
+/** @param {BtType | 'task' | 'note' | 'file'} t */
 function iconOf(t) {
   const names = typeof t === 'string' ? [t] : [t.name, ...t.aliases];
   for (const n of names) { const k = low(n).replace(/[-_]/g, ''); if (own(ICONS, k)) return ICONS[k]; }
-  return 'file-text';
+  return 'bookmark';
 }
 
 /** @param {unknown} s */
@@ -812,4 +814,12 @@ function initials(name) {
   return (Array.from(w[0])[0] + Array.from(w[w.length - 1])[0]).toUpperCase();
 }
 
-export { MIN_WIDTH, parseWidths, widthsText, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, MONTHS, dayText, chipText, dateMenu, datesFor };
+// A [[link]] showing the note's name `own` (or the words `name`), so one that needs its folder ("Companies/Acme") still
+// shows "Acme"; in a Markdown table the | is written \| so it does not split the cell.
+/** @param {string} lt the link text Obsidian made @param {string} own @param {string} [name] @param {boolean} [inTable] */
+function wikiLink(lt, own, name, inTable) {
+  const shown = name && low(name) !== low(own) ? name : own;
+  return `[[${lt}${lt === shown ? '' : `${inTable ? '\\|' : '|'}${shown}`}]]`;
+}
+
+export { wikiLink, MIN_WIDTH, parseWidths, widthsText, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, MONTHS, dayText, chipText, dateMenu, datesFor };

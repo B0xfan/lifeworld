@@ -149,9 +149,17 @@ assert.deepStrictEqual(meeting.fields, [{ name: 'People', kind: 'link', to: 'Per
 assert.deepStrictEqual(L.cleanTypes([meeting])[0], meeting, 'a link field keeps its "Link to" when saved and read back');
 assert.strictEqual(L.cleanTypes([{ name: 'X', fields: [{ name: 'A', kind: 'text', to: 'Person' }] }])[0].fields[0].to, undefined, 'only link fields keep "Link to"');
 assert.deepStrictEqual(L.typeFor(grown, 'video').aliases, ['movie']);
-// Icons from the name or another name, a note icon otherwise.
-assert.deepStrictEqual([L.iconOf('task'), L.iconOf('note'), L.iconOf(L.typeFor(grown, 'company')), L.iconOf({ name: 'Key-Element', aliases: [] }), L.iconOf({ name: 'Beach', aliases: ['movie'] }), L.iconOf({ name: 'Beach', aliases: [] })],
-  ['check-square', 'file-text', 'building-2', 'gem', 'film', 'file-text']);
+// Icons from the name or another name, a bookmark otherwise (not Note's page).
+assert.deepStrictEqual([L.iconOf('task'), L.iconOf('note'), L.iconOf('file'), L.iconOf(L.typeFor(grown, 'company')), L.iconOf({ name: 'Key-Element', aliases: [] }), L.iconOf({ name: 'Beach', aliases: ['movie'] }), L.iconOf({ name: 'Beach', aliases: [] })],
+  ['check-square', 'file-text', 'paperclip', 'building-2', 'gem', 'film', 'bookmark']);
+// Every built-in type and choice in the menus has its own icon (Meeting was Date's calendar).
+const builtIn = [...grown.map((t) => L.iconOf(t)), L.iconOf('task'), L.iconOf('note'), L.iconOf('file'), 'calendar'];
+assert.strictEqual(new Set(builtIn).size, builtIn.length, `no two built-in choices share an icon: ${builtIn}`);
+assert.strictEqual(L.iconOf({ name: 'Pricing', aliases: [] }), 'dollar-sign');
+// A link that needs its folder (a company and a project both called Acme) still shows the name; in a table its | is escaped.
+assert.deepStrictEqual([L.wikiLink('Acme', 'Acme'), L.wikiLink('Contacts/Companies/Acme', 'Acme'), L.wikiLink('Mara Lopez', 'Mara Lopez', 'Mara'), L.wikiLink('Mara Lopez', 'Mara Lopez', 'mara lopez'),
+  L.wikiLink('Brief.pdf', 'Brief.pdf'), L.wikiLink('Contacts/Companies/Acme', 'Acme', '', true)],
+['[[Acme]]', '[[Contacts/Companies/Acme|Acme]]', '[[Mara Lopez|Mara]]', '[[Mara Lopez]]', '[[Brief.pdf]]', '[[Contacts/Companies/Acme\\|Acme]]']);
 // Criteria 2, 5: what follows the @.
 assert.deepStrictEqual([L.atQuery(''), L.atQuery('pa'), L.atQuery('goal/'), L.atQuery('Goal/bu'), L.atQuery('a/b/c')],
   [{ type: null, q: '' }, { type: null, q: 'pa' }, { type: 'goal', q: '' }, { type: 'Goal', q: 'bu' }, { type: 'a', q: 'b/c' }]);

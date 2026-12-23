@@ -22,15 +22,15 @@ import { monthGrid, nextMonth, prevMonth } from '../today/extras';
 const HOST = 'lifeworld';
 const TASK_COLOR = 'var(--interactive-accent)';
 // 'date' is the @ menu's Date row (date-shortcut job), drawn in the accent color like a task.
-/** @param {BtType | 'task' | 'note' | 'date'} t */
-const colorOf = (t) => (t === L.TASK || t === 'date' ? TASK_COLOR : t === 'note' ? 'var(--text-muted)' : `var(--color-${t.color})`);
+/** @param {BtType | 'task' | 'note' | 'file' | 'date'} t */
+const colorOf = (t) => (t === L.TASK || t === 'date' ? TASK_COLOR : t === 'note' || t === 'file' ? 'var(--text-muted)' : `var(--color-${t.color})`);
 /** @param {BtType | 'task'} t */
 const nameOf = (t) => (t === L.TASK ? L.TASK : t.name);
 // The name the menus and the typed line show: Task and Note capitalised.
-/** @param {BtType | 'task' | 'note' | 'date'} t */
-const shownName = (t) => (t === L.TASK ? 'Task' : t === 'note' ? 'Note' : t === 'date' ? 'Date' : t.name);
+/** @param {BtType | 'task' | 'note' | 'file' | 'date'} t */
+const shownName = (t) => (t === L.TASK ? 'Task' : t === 'note' ? 'Note' : t === 'file' ? 'File' : t === 'date' ? 'Date' : t.name);
 // The type's icon in a small tinted square (the @ and # menus, the typed line, link chips).
-/** @param {HTMLElement} el @param {BtType | 'task' | 'note' | 'date'} t @param {string} [icon] */
+/** @param {HTMLElement} el @param {BtType | 'task' | 'note' | 'file' | 'date'} t @param {string} [icon] */
 function iconBox(el, t, icon) {
   const ic = el.createSpan({ cls: 'lw-bt-icon' });
   ic.style.setProperty('--lw-bt-c', colorOf(t));
@@ -61,7 +61,7 @@ const baseName = (p) => /** @type {string} */ (p.split('/').pop()).replace(/\.md
 function linksIn(text, offset = 0) {
   const out = [];
   const re = /\[\[([^\]|#^]*)(?:[#^][^\]|]*)?(?:\|([^\]]*))?\]\]/g;
-  for (let m = re.exec(text); m; m = re.exec(text)) if (m[1].trim()) out.push({ from: offset + m.index, to: offset + m.index + m[0].length, linkpath: m[1].trim(), alias: m[2] || '' });
+  for (let m = re.exec(text); m; m = re.exec(text)) if (m[1].trim()) out.push({ from: offset + m.index, to: offset + m.index + m[0].length, linkpath: m[1].trim().replace(/\\$/, ''), alias: m[2] || '' }); // a table's [[a\|b]]
   return out;
 }
 
@@ -120,8 +120,8 @@ class Bullets {
       && Object.entries(t.props || {}).every(([k, v]) => low(String(fm[k] == null ? '' : fm[k])) === low(v))) || null;
   }
   /** @param {TFile | null} f */
-  // The Person type when f is one of its notes (its color draws the pill), else null.
-  isPerson(f) { const t = this.ownType(f); return t && low(t.name) === 'person' ? t : null; }
+  // The Person or Company type when f is one of its notes (its color draws the pill), else null.
+  isPerson(f) { const t = this.ownType(f); return t && ['person', 'company'].includes(low(t.name)) ? t : null; }
   // The own-note type whose folder holds f (any properties), for a link chip's icon; null for other notes.
   /** @param {TFile | null} f */
   folderTypeOf(f) { return f ? this.types().find((t) => t.where === 'folder' && t.folder && f.path.startsWith(`${t.folder}/`)) || null : null; }
@@ -144,6 +144,12 @@ class Bullets {
   isTaskNote(f) { const pj = this.projects(); return !!pj && f instanceof TFile && !!pj.engine && pj.engine.isTaskFile(f); }
 
   /* ---- dates in a line (date-shortcut job) --------------------------------------------------------------- */
+  // A link to f from the note at `from`; a link that needs the folder ("Contacts/Companies/Acme") still shows the name.
+  /** @param {TFile} f @param {string} from @param {string} [name] words to show, when they are not the note's name @param {boolean} [inTable] */
+  linkTo(f, from, name, inTable) {
+    // A PDF or picture shows its extension.
+    return L.wikiLink(this.app.metadataCache.fileToLinktext(f, from, true), f.extension === 'md' ? f.basename : f.name, name, inTable);
+  }
   // A day's link: its daily note's name in the Daily notes format (criterion 4).
   /** @param {string} day */
   dayLink(day) { const { y, m, d } = partsOf(day); return `[[${scratchNameFor(new Date(y, m - 1, d), dailyNotes(this.app), momentFormat())}]]`; }
@@ -376,7 +382,7 @@ class Bullets {
       const text = links.map((m) => body.slice(m.from, m.to)).join(', ');
       const project = !text && low(to.name) === 'project' ? this.projectOf(file) : null;
       const pf = project ? this.app.vault.getAbstractFileByPath(project) : null;
-      out[low(fd.name)] = text || (pf instanceof TFile ? `[[${mc.fileToLinktext(pf, file.path, true)}]]` : '');
+      out[low(fd.name)] = text || (pf instanceof TFile ? this.linkTo(pf, file.path) : '');
     }
     return out;
   }
@@ -413,7 +419,7 @@ class Bullets {
     if (input.customFrontmatter && !Object.keys(input.customFrontmatter).length) delete input.customFrontmatter;
     const project = this.projectOf(file);
     if (project) input.projects = [`[[${project.replace(/\.md$/i, '')}]]`];
-    input.details = `${body === L.plain(body) ? '' : `${body}\n\n`}From [[${this.app.metadataCache.fileToLinktext(file, pj.engine.cfg().tasksFolder + '/x.md', true)}]]`;
+    input.details = `${body === L.plain(body) ? '' : `${body}\n\n`}From ${this.linkTo(file, pj.engine.cfg().tasksFolder + '/x.md')}`;
     let made;
     try { made = await pj.createTask(input); } catch (e) { console.error('[LifeWorld] #task', e); new Notice(`Could not make the task. ${e instanceof Error ? e.message : ''}`.trim()); return; }
     const tf = made && made.result && made.result.path ? this.app.vault.getAbstractFileByPath(made.result.path) : null;
@@ -422,9 +428,7 @@ class Bullets {
     // (Asked of the setting, not the note: a note this new is not read by Obsidian yet.)
     if (pj.ext && pj.ext.id === 'checkbox') { new Notice(`Task added to ${tf.basename}: ${r.title}.`); return; }
     this.fresh.add(tf.path);
-    const link = this.app.metadataCache.fileToLinktext(tf, file.path, true);
-    const shown = link.split('/').pop() === r.title ? '' : `|${r.title}`;
-    if (this.replaceLine(editor, line, original, textAt, `[[${link}${shown}]] #task`)) new Notice(`Task made: ${r.title}${project ? ` (in ${baseName(project)})` : ''}. Cmd+Z takes the link off the bullet; the task note stays.`);
+    if (this.replaceLine(editor, line, original, textAt, `${this.linkTo(tf, file.path, r.title)} #task`)) new Notice(`Task made: ${r.title}${project ? ` (in ${baseName(project)})` : ''}. Cmd+Z takes the link off the bullet; the task note stays.`);
     else new Notice(`Task made: ${r.title}. The bullet changed meanwhile, so it was not linked.`);
   }
   // The note's project (criterion 2): the note itself when it is a project, else the first project its own
@@ -479,19 +483,17 @@ class Bullets {
     const own = dest && L.inFolder(dest.path, type.folder) ? { f: dest, made: false, folder: type.folder || '' } : await this.ownNote(type, name);
     if (!own) return;
     const { f, made, folder } = own;
-    const link = this.app.metadataCache.fileToLinktext(f, file.path, true);
     // Found by an alias ("Mara" for Mara Lopez): the link shows the words typed.
-    const shown = low(f.basename) === low(name) ? '' : `|${name}`;
     // A bullet that already links the note keeps all its words; otherwise its text was the name.
-    const ok = this.replaceLine(editor, line, original, textAt, bullet + (existing && mc.getFirstLinkpathDest(existing.linkpath, file.path) === f ? `${body} #${type.name}` : `[[${link}${shown}]] #${type.name}`));
+    const ok = this.replaceLine(editor, line, original, textAt, bullet + (existing && mc.getFirstLinkpathDest(existing.linkpath, file.path) === f ? `${body} #${type.name}` : `${this.linkTo(f, file.path, name)} #${type.name}`));
     if (made) new Notice(ok ? `Made ${f.basename} in ${folder}. Cmd+Z takes the link off the bullet; the note stays.` : `Made ${f.basename} in ${folder}. The bullet changed meanwhile, so it was not linked.`);
     else if (!ok) new Notice('The bullet changed meanwhile, so it was not linked.');
   }
   // A note linked from a folder found by itself makes that the type's folder (owner's call, 2026-12-22), as the
   // people menu did, so the person look and link fields know those notes.
-  /** @param {BtType | 'note'} t */
+  /** @param {BtType | 'note' | 'file'} t */
   keepFolder(t) {
-    if (t === 'note' || !t.folder) return;
+    if (typeof t === 'string' || !t.folder) return;
     const saved = this.types().find((x) => x.name === t.name);
     if (saved && !saved.folder) this.setFolder(saved, t.folder).catch((e) => console.error('[LifeWorld] folder', e));
   }
@@ -629,7 +631,7 @@ class Bullets {
     } else if (fd.kind === 'date') new DateModal(this.app, fd.name, done).open();
     else if (fd.kind === 'link') {
       /** @param {TFile} f */
-      const put = (f) => done(`[[${this.app.metadataCache.fileToLinktext(f, '', true)}]]`);
+      const put = (f) => done(this.linkTo(f, ''));
       // "Link to: <type>" (criterion 18): only that type's notes, with "Add ... as a new <type>".
       const to = fd.to ? L.typeFor(this.types(), fd.to) : null;
       if (to && to !== L.TASK && to.where === 'folder') new TypePickModal(this, to, put).open();
@@ -655,6 +657,7 @@ class Bullets {
       // Shown by CSS: Obsidian searches for the link's own text when it is clicked, so "#movie" must stay.
       a.dataset.lwType = shownName(type);
       li.addClass('lw-bt-li');
+      li.dataset.lwBtType = shownName(type);
       li.style.setProperty('--lw-bt-c', colorOf(type));
       if (li.tagName === 'LI') {
         const first = Array.from(li.childNodes).find((n) => !(n instanceof HTMLElement && (n.matches('.list-collapse-indicator, .list-bullet, input'))));
@@ -683,7 +686,9 @@ class Bullets {
       }
       const f = this.app.metadataCache.getFirstLinkpathDest(href, src);
       const pt = f ? this.isPerson(f) : null;
-      if (f && pt && !a.hasClass('a4pj-tl-hidden')) { this.personPill(a, f); a.style.setProperty('--lw-bt-c', colorOf(pt)); }
+      // A company link on its own #Company line already has the line's icon: no second one.
+      const li = a.closest('li');
+      if (f && pt && !a.hasClass('a4pj-tl-hidden')) { this.personPill(a, f, pt, !!li && li.dataset.lwBtType === pt.name); a.style.setProperty('--lw-bt-c', colorOf(pt)); }
     }
   }
   // Whether a is the last thing on the bullet's own line (nothing but spaces after it before a sub-list).
@@ -745,11 +750,13 @@ class Bullets {
     });
     if (!done) new Notice(`Could not find the ${name} line to change. Switch to editing and change it there.`);
   }
-  /** @param {HTMLElement} a @param {TFile} f */
-  personPill(a, f) {
+  // A company shows its type's icon where a person shows initials.
+  /** @param {HTMLElement} a @param {TFile} f @param {BtType} t @param {boolean} [noIcon] */
+  personPill(a, f, t, noIcon) {
     a.addClass('lw-bt-person');
     a.dataset.path = f.path;
-    a.prepend(createSpan({ cls: 'lw-bt-badge', text: L.initials(a.textContent || f.basename) }));
+    if (low(t.name) === 'person') a.prepend(createSpan({ cls: 'lw-bt-badge', text: L.initials(a.textContent || f.basename) }));
+    else if (!noIcon) { const b = a.createSpan({ cls: 'lw-bt-badge' }); setIcon(b, L.iconOf(t)); a.prepend(b); }
   }
   // A link field's value as chips (criterion 17): each [[link]] with its type's icon (a person's initials), other text as it is.
   /** @param {HTMLElement} el @param {string} value @param {string} path */
@@ -786,12 +793,13 @@ class Bullets {
       toDOM() { return rowsEl(this.path, this.type, true); }
       ignoreEvent() { return true; }
     }
+    // A person's initials, or a company's icon, in the round badge.
     class Badge extends WidgetType {
-      /** @param {string} text @param {string} style */
-      constructor(text, style) { super(); this.text = text; this.style = style; }
+      /** @param {string} text @param {string} style @param {string} [icon] */
+      constructor(text, style, icon = '') { super(); this.text = text; this.style = style; this.icon = icon; }
       /** @param {WidgetType} o */
-      eq(o) { return o instanceof Badge && o.text === this.text && o.style === this.style; }
-      toDOM() { return createSpan({ cls: 'lw-bt-badge', text: this.text, attr: { style: this.style } }); }
+      eq(o) { return o instanceof Badge && o.text === this.text && o.style === this.style && o.icon === this.icon; }
+      toDOM() { const b = createSpan({ cls: 'lw-bt-badge', text: this.text, attr: { style: this.style } }); if (this.icon) setIcon(b, this.icon); return b; }
     }
     class Label extends WidgetType {
       /** @param {string} name @param {number} pos */
@@ -975,6 +983,8 @@ class Bullets {
         const was = fence;
         fence = L.fenceAfter(fence, ln.text);
         if (was || fence) continue;
+        const t = L.tagAtEnd(ln.text);
+        const type = t ? L.typeFor(types, t.tag) : null;
         for (const m of linksIn(ln.text, ln.from)) {
           if (touched(m.from, m.to)) continue;
           // A plain day link only: not one with its own words or a #heading, not an embed, not inside `code`.
@@ -986,12 +996,12 @@ class Bullets {
           const pt = f && !this.isTaskNote(f) ? this.isPerson(f) : null;
           if (f && pt) {
             const style = `--lw-bt-c: ${colorOf(pt)}`;
-            out.push({ from: m.from, to: m.from, d: Decoration.widget({ widget: new Badge(L.initials(m.alias || f.basename), style), side: -1 }) });
+            // A company link on its own #Company line already has the line's icon: no second one.
+            if (low(pt.name) === 'person') out.push({ from: m.from, to: m.from, d: Decoration.widget({ widget: new Badge(L.initials(m.alias || f.basename), style), side: -1 }) });
+            else if (!type || type === L.TASK || type.name !== pt.name) out.push({ from: m.from, to: m.from, d: Decoration.widget({ widget: new Badge('', style, L.iconOf(pt)), side: -1 }) });
             out.push({ from: m.from, to: m.to, d: Decoration.mark({ class: 'lw-bt-person', attributes: { 'data-path': f.path, style } }) });
           }
         }
-        const t = L.tagAtEnd(ln.text);
-        const type = t ? L.typeFor(types, t.tag) : null;
         if (!t || !type) continue;
         const style = `--lw-bt-c: ${colorOf(type)}`;
         out.push({ from: ln.from, to: ln.from, d: Decoration.line({ class: 'lw-bt-line', attributes: { style } }), line: true });
@@ -1167,8 +1177,8 @@ class TagSuggest extends EditorSuggest {
 }
 
 /* ---- the @ menu: every own-note type, then Note (at-menu-types criteria 1-11) ----------------------------- */
-/** @typedef {{ kind: 'note', name: string, aliases: string[], f: TFile, type: BtType | 'note' }} NoteRow */
-/** @typedef {{ kind: 'type', type: BtType | 'note' | 'date' } | NoteRow | { kind: 'new', name: string, type: BtType } | { kind: 'setup', type: BtType } | { kind: 'day', row: import('./logic').DateRow } | { kind: 'pickdate' }} AtChoice */
+/** @typedef {{ kind: 'note', name: string, aliases: string[], f: TFile, type: BtType | 'note' | 'file' }} NoteRow */
+/** @typedef {{ kind: 'type', type: BtType | 'note' | 'file' | 'date' } | NoteRow | { kind: 'new', name: string, type: BtType } | { kind: 'setup', type: BtType } | { kind: 'day', row: import('./logic').DateRow } | { kind: 'pickdate' }} AtChoice */
 /** @extends {EditorSuggest<AtChoice>} */
 class AtSuggest extends EditorSuggest {
   /** @param {Bullets} b */
@@ -1191,8 +1201,8 @@ class AtSuggest extends EditorSuggest {
     this.scope.register([], 'ArrowRight', (e) => use(e, false));
   }
   // The types the menu lists (criterion 1): own-note types in settings order, then Date (date-shortcut job), then Note.
-  /** @returns {(BtType | 'note' | 'date')[]} */
-  listed() { return [...this.b.types().filter((t) => t.where === 'folder'), /** @type {'date'} */ ('date'), /** @type {'note'} */ ('note')]; }
+  /** @returns {(BtType | 'note' | 'file' | 'date')[]} */
+  listed() { return [...this.b.types().filter((t) => t.where === 'folder'), /** @type {'date'} */ ('date'), /** @type {'note'} */ ('note'), /** @type {'file'} */ ('file')]; }
   /** @param {import('obsidian').EditorPosition} cursor @param {import('obsidian').Editor} editor @param {TFile | null} file */
   onTrigger(cursor, editor, file) {
     if (!file || !this.b.on()) return null;
@@ -1219,7 +1229,7 @@ class AtSuggest extends EditorSuggest {
     const today = dayOf(new Date());
     if (picked !== null) {
       // "@goal/bu": that type's notes (criterion 2, 3), "Add bu as a new Goal" when none is called that (criterion 4).
-      // Date and Note first, so an own type also called so cannot hide them.
+      // Date, Note and File first, so an own type also called so cannot hide them.
       const t = listed.find((x) => typeof x === 'string' && low(picked) === x) || listed.find((x) => typeof x !== 'string' && [x.name, ...x.aliases].some((n) => low(n) === low(picked)));
       // "@12/30" is a date, not a type called 12.
       if (!t) return /\s$/.test(ctx.query) ? [] : L.datesFor(ctx.query, today).map((row) => /** @type {AtChoice} */ ({ kind: 'day', row }));
@@ -1230,6 +1240,8 @@ class AtSuggest extends EditorSuggest {
         return [...rows.map((row) => /** @type {AtChoice} */ ({ kind: 'day', row })), { kind: 'pickdate' }];
       }
       // shortcut: Note reads every note's aliases on each key; fine for vaults of a few thousand notes.
+      // File: the vault's other files (PDFs, pictures), which Note leaves out.
+      if (t === 'file') return L.peopleFor(this.app.vault.getFiles().filter((f) => f.extension !== 'md').map((f) => /** @type {NoteRow} */ ({ kind: 'note', name: f.name, aliases: [], f, type: 'file' })), q.trim()).slice(0, this.limit);
       if (t === 'note') return L.peopleFor(this.app.vault.getMarkdownFiles().map((f) => /** @type {NoteRow} */ ({ kind: 'note', name: f.basename, aliases: this.b.aliasesOf(f), f, type: 'note' })), q.trim()).slice(0, this.limit);
       const ft = this.withFolder(t, ctx);
       if (!ft) return [{ kind: 'setup', type: t }];
@@ -1266,7 +1278,7 @@ class AtSuggest extends EditorSuggest {
     if (c.kind === 'day') { iconBox(el, 'date'); el.createSpan({ cls: 'lw-bt-sname', text: c.row.name }); if (c.row.right !== c.row.name) el.createSpan({ cls: 'lw-bt-hint', text: c.row.right }); return; }
     if (c.kind === 'pickdate') { iconBox(el, 'date', 'calendar-plus'); el.createSpan({ cls: 'lw-bt-sname lw-bt-create', text: 'Pick a date…' }); return; }
     // People keep their round initials badge (criterion 11); other notes show their type's icon.
-    if (c.type !== 'note' && low(c.type.name) === 'person') {
+    if (typeof c.type !== 'string' && low(c.type.name) === 'person') {
       const pill = el.createSpan({ cls: 'lw-bt-person lw-bt-sname' });
       pill.style.setProperty('--lw-bt-c', colorOf(c.type));
       pill.createSpan({ cls: 'lw-bt-badge', text: L.initials(c.name) });
@@ -1296,7 +1308,9 @@ class AtSuggest extends EditorSuggest {
       if (editor.getRange(start, end) !== `@${ctx.query}`) { new Notice(`${what} was not linked: the line changed meanwhile.`); return; }
       editor.transaction({ changes: [{ from: start, to: end, text }], selection: { from: { line: start.line, ch: start.ch + text.length } } });
     };
-    const put = (/** @type {TFile} */ f) => putText(`[[${this.app.metadataCache.fileToLinktext(f, file.path, true)}]]`, f.basename);
+    // In a table (its source line, or a cell being edited in place) the link's | is escaped.
+    const inTable = /^\s*\|/.test(editor.getLine(start.line)) || !!(/** @type {{ cm?: { dom: HTMLElement } }} */ (/** @type {unknown} */ (editor)).cm?.dom.closest('table'));
+    const put = (/** @type {TFile} */ f) => putText(this.b.linkTo(f, file.path, undefined, inTable), f.basename);
     // A date: the link to its daily note (date-shortcut criteria 4, 5); Esc in the box leaves the @ text.
     if (c.kind === 'day') { putText(this.b.dayLink(c.row.day), 'The date'); return; }
     if (c.kind === 'pickdate') { new DatePickModal(this.app, dayOf(new Date()), (day) => putText(this.b.dayLink(day), 'The date')).open(); return; }
@@ -2028,7 +2042,7 @@ class LiveList extends MarkdownRenderChild {
       const own = name ? await this.b.ownNote(type, name) : null;
       if (!own) return true; // cancelled, or ownNote said why
       dest = own.f;
-      words = `[[${this.b.app.metadataCache.fileToLinktext(own.f, r.path, true)}${low(own.f.basename) === low(name) ? '' : `|${name}`}]]`;
+      words = this.b.linkTo(own.f, r.path, name);
       if (own.made) {
         // The table's own where lines hold for the new note too, or its row would drop out of the table.
         const start = L.whereValues(q.where, type.fields);
