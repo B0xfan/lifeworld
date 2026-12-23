@@ -1667,7 +1667,7 @@ class LiveList extends MarkdownRenderChild {
     this.openOn = '';
     // The note a property was just written to: its redraw does not wait.
     this.wrote = '';
-    /** The editor the table last changed, for Cmd+Z in the table. @type {import('obsidian').Editor | null} */
+    /** The editor the table last changed and its text just after, for Cmd+Z in the table (text null: not known yet). @type {{ ed: import('obsidian').Editor, path: string, text: string | null } | null} */
     this.undoIn = null;
     /** The rows as drawn; each change the table makes keeps their places right until the next redraw. @type {TableRow[]} */
     this.rows = [];
@@ -1684,9 +1684,13 @@ class LiveList extends MarkdownRenderChild {
     this.registerDomEvent(this.containerEl, 'pointerdown', () => { this.pressed = Date.now(); });
     this.registerDomEvent(this.containerEl, 'click', () => { this.pressed = 0; }, { capture: true });
     this.registerDomEvent(this.containerEl, 'keydown', (e) => {
-      if (this.editing || !this.undoIn || low(e.key) !== 'z' || e.shiftKey || !Keymap.isModifier(e, 'Mod')) return;
+      const u = this.undoIn;
+      if (this.editing || !u || low(e.key) !== 'z' || e.shiftKey || !Keymap.isModifier(e, 'Mod')) return;
+      this.undoIn = null;
+      // Only while that editor still shows the note, unchanged since: else the undo would take back other typing, out of sight.
+      if (this.b.editorOf(u.path) !== u.ed || (u.text !== null && u.ed.getValue() !== u.text)) return;
       e.preventDefault(); e.stopPropagation();
-      this.undoIn.undo();
+      u.ed.undo();
       this.drawSoon(0);
     });
     this.drawSafe();
@@ -1751,7 +1755,7 @@ class LiveList extends MarkdownRenderChild {
     if ('error' in q) { el.empty(); el.createDiv({ cls: 'lw-bt-error', text: q.error }); return; }
     const read = await this.readRows(q);
     // A newer draw started meanwhile, or a cell was opened.
-    if (run !== this.run || this.editing || this.saving) return;
+    if (run !== this.run || this.editing || this.saving || this.sizing) return;
     this.paths = read.paths;
     const kind = q.sort ? q.type.fields.find((f) => low(f.name) === low(q.sort?.field))?.kind : undefined;
     // A row just added stays in sight while its words are typed, whatever the where lines say.
@@ -1863,13 +1867,14 @@ class LiveList extends MarkdownRenderChild {
       const x0 = e.clientX; from = width();
       th.addClass('is-sizing'); this.sizing = true;
       const move = (/** @type {PointerEvent} */ ev) => size(Math.max(L.MIN_WIDTH, Math.round(from + ev.clientX - x0)));
+      const ends = ['pointerup', 'pointercancel', 'lostpointercapture'];
       const up = () => {
-        grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+        grip.removeEventListener('pointermove', move); for (const n of ends) grip.removeEventListener(n, up);
         th.removeClass('is-sizing'); this.sizing = false;
         // from moves on, so the blur that follows does not save the same width again over the old lines.
         if (width() !== from) { from = width(); save(from); } else this.drawSoon(0);
       };
-      grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
+      grip.addEventListener('pointermove', move); for (const n of ends) grip.addEventListener(n, up);
     });
     grip.addEventListener('focus', () => { from = width(); });
     grip.addEventListener('keydown', (e) => {
@@ -1976,10 +1981,12 @@ class LiveList extends MarkdownRenderChild {
     // A property is drawn once Obsidian has read it (noteChanged), or the old value would flash.
     this.drawSoon(ok && this.wrote ? 500 : 0);
   }
+  // After a change the table made to a note open in an editor: Cmd+Z in the table takes it back.
+  /** @param {string} path @param {boolean} [known] */
+  keepUndo(path, known = true) { const ed = this.b.editorOf(path); this.undoIn = ed ? { ed, path, text: known ? ed.getValue() : null } : null; }
   // One change to a note. The rows drawn from it follow: a cell opened before the redraw still knows its bullet.
   /** @param {string} path @param {BtType} type @param {(lines: string[]) => import('./logic').Change | null} make */
   async edit(path, type, make) {
-    this.undoIn = this.b.editorOf(path);
     /** @type {ReturnType<typeof L.followRows<TableRow>>} */
     let moved = [];
     const ok = await this.b.editNote(path, (lines) => {
@@ -1987,6 +1994,7 @@ class LiveList extends MarkdownRenderChild {
       moved = c ? L.followRows(this.rows.filter((r) => r.path === path), lines, c, type) : [];
       return c;
     });
+    if (ok) this.keepUndo(path);
     if (ok) for (const { row, now } of moved) { row.line = now.line; row.raw = now.raw; row.under = now.under; row.nth = now.nth; row.twins = now.twins; row.alike = now.alike; row.text = now.text; }
     return ok;
   }
@@ -1999,8 +2007,9 @@ class LiveList extends MarkdownRenderChild {
     if (type.where === 'folder') {
       if (!r.dest) return false;
       this.wrote = r.dest.path;
-      this.undoIn = this.b.editorOf(r.dest.path);
       await this.b.app.fileManager.processFrontMatter(r.dest, (m) => { if (isTyped(fd)) this.b.writeTyped(m, fd, val || ''); else this.b.writeProp(m, fd, val); });
+      // The open editor reloads the file later, so its text is not known yet.
+      this.keepUndo(r.dest.path, false);
       r.fields[k] = to(r.fields[k]);
       return true;
     }
@@ -2049,9 +2058,8 @@ class LiveList extends MarkdownRenderChild {
     if (!isNote(this.sourcePath)) { new Notice('This table is not in a note (a canvas card, for example), so its title, sorting and options cannot be changed here.'); return true; }
     const info = this.ctx.getSectionInfo(this.containerEl);
     const next = L.setQueryLine(this.src, key, val);
-    this.undoIn = this.b.editorOf(this.sourcePath);
     const ok = await this.b.editNote(this.sourcePath, (lines) => L.blockChange(lines, this.src, info ? info.lineStart : -1, info ? info.lineEnd : -1, next));
-    if (!ok) new Notice("The table's own lines were not found in this note, or another table there reads the same, so nothing was changed.");
+    if (ok) this.keepUndo(this.sourcePath); else new Notice("The table's own lines were not found in this note, or another table there reads the same, so nothing was changed.");
     return true;
   }
   // Only the table goes: its rows are bullets in notes and stay there.

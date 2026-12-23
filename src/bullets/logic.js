@@ -279,7 +279,14 @@ function peopleFor(people, typed) {
 const linkKey = (s) => { const m = /^\[\[([^\]|#^]*)/.exec(String(s).trim()); return m ? low(m[1]) : ''; };
 // Where a link to the same note as `link` (any alias) sits in a text, or null.
 /** @param {string} text @param {string} link */
-const findLink = (text, link) => [...String(text).matchAll(/\[\[[^\]]*\]\]/g)].find((m) => linkKey(m[0]) === linkKey(link)) || null;
+const findLink = (text, link) => [...String(text).matchAll(/\[\[[^\]]*\]\]/g)].find((m) => sameLink(m[0], link)) || null;
+// [[People/Ann]] and [[Ann]] are one note: Obsidian writes the short name only while it is unique.
+/** @param {string} a @param {string} b */
+function sameLink(a, b) {
+  const x = linkKey(a).replace(/\.md$/, ''); const y = linkKey(b).replace(/\.md$/, '');
+  const base = (/** @type {string} */ k) => k.replace(/^.*\//, '');
+  return !!x && (x === y || ((!x.includes('/') || !y.includes('/')) && base(x) === base(y)));
+}
 // A link picked for a link field joins the text there; picking one already there takes only that link off,
 // the way to undo a wrong pick; words around it stay ("Bob and [[Ann]]"). null clears.
 /** @param {string} value @param {string | null} link */
@@ -786,8 +793,13 @@ function datesFor(typed, today) {
   // except a word that only starts like a month: quick add alone reads "Marketing 2" as Mar 2.
   const words = s.match(/[a-z]+/g) || [];
   const fakeMonth = words.some((w) => MONTHS.some((mo) => w.length > 3 && w.startsWith(low(mo).slice(0, 3)) && !low(mo).startsWith(w)));
-  const day = out.length || fakeMonth ? null : parseDayWord(s, today);
+  if (out.length || fakeMonth) return out;
+  // With a year: "feb 1 2027", "1 feb, 27", "2/1/2027" (read as if that year were just starting).
+  const y = /^(\d{1,2}\/\d{1,2}|[a-z]+ \d{1,2}(?:st|nd|rd|th)?|\d{1,2}(?:st|nd|rd|th)? [a-z]+)(?:, ?| |\/)(\d{4}|\d{2})$/.exec(s);
+  const day = (y && parseDayWord(y[1], `${y[2].length === 2 ? `20${y[2]}` : y[2]}-01-01`)) || parseDayWord(s, today);
   if (day) add(dayText(day, today), day);
+  // A month alone ("feb"): its 1st, so a date shows while the day is still to be typed. Not this month: its 1st is past.
+  if (/^[a-z]{3,}$/.test(s)) MONTHS.forEach((mo, i) => { if (low(mo).startsWith(s) && i + 1 !== Number(today.slice(5, 7))) { const d = parseDayWord(`${low(mo).slice(0, 3)} 1`, today); if (d) add(dayText(d, today), d); } });
   return out;
 }
 

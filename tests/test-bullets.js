@@ -267,6 +267,23 @@ assert.deepStrictEqual(dt('next week'), ['Mon, Dec 28|2026-12-28']);
 assert.deepStrictEqual(dt('mayor 3'), [], 'review r2: only a word that starts like a month and is not one is refused');
 assert.deepStrictEqual(dt('this friday').map((r) => r.split('|')[1]), ['2026-12-25'], 'review r2: quick add words other than months still work');
 assert.deepStrictEqual(dt('sept 3').map((r) => r.split('|')[1]), ['2027-09-03']);
+// Typed dates (owner, 2026-12-23): a month alone offers its 1st; a date may carry its year.
+assert.deepStrictEqual(dt('feb'), ['Mon, Feb 1, 2027|2027-02-01'], 'a month alone: its 1st');
+assert.deepStrictEqual(dt('febr'), ['Mon, Feb 1, 2027|2027-02-01']);
+assert.deepStrictEqual(dt('ma'), [], 'two letters: still a name being typed');
+assert.deepStrictEqual(dt('dec'), [], 'this month: its 1st is past, so the day must be typed');
+assert.deepStrictEqual(['feb 1 2027', 'feb 1, 2027', '1 feb 2027', '2/1/27', '2/1/2027', 'february 1st 2027'].map((q) => dt(q).map((r) => r.split('|')[1])), Array(6).fill(['2027-02-01']), 'a date with its year');
+assert.deepStrictEqual(dt('dec 21 2026'), ['Mon, Dec 21|2026-12-21'], 'a year given is kept, even for a day just past');
+assert.deepStrictEqual(dt('feb 29 2028'), ['Tue, Feb 29, 2028|2028-02-29']);
+assert.deepStrictEqual(dt('feb 29 2027'), [], 'no such day');
+assert.deepStrictEqual(dt('marketing 2026'), [], 'a name that starts like a month is still no date');
+assert.deepStrictEqual(dt('feb 2027'), [], 'review: a year is not split into day and year (no Feb 20, 2027)');
+assert.deepStrictEqual(dt('dec 202').map((r) => r.split('|')[1]), [], 'review: half a year is no 2002 date');
+// Review: a link with its folder and the short link are one note.
+assert.strictEqual(L.addLink('[[People/Ann]], [[Bob]]', '[[Ann]]'), '[[Bob]]', 'picking Ann again takes her off');
+assert.strictEqual(L.addLink('[[People/Ann.md|Ann]]', '[[Ann]]'), '');
+assert.strictEqual(L.addLink('[[A/Ann]]', '[[B/Ann]]'), '[[A/Ann]], [[B/Ann]]', 'two notes called Ann in different folders stay two');
+assert.deepStrictEqual(L.pickLinks(['[[People/Ann]]', '[[Bob]]'], '[[Ann]]'), ['[[Bob]]']);
 assert.deepStrictEqual(['2026-12-22', '2026-12-23', '2026-12-21', '2026-12-30', '2027-03-04'].map((d) => L.chipText(d, T)), ['Today', 'Tomorrow', 'Yesterday', 'Wed, Dec 30', 'Thu, Mar 4, 2027'], 'criterion 6');
 console.log('date shortcut self-check: OK');
 
