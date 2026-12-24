@@ -453,6 +453,23 @@ assert.deepStrictEqual(L.parseQuery('type: Post\nwidths: Title 240, Publish 20, 
 assert.deepStrictEqual(L.parseQuery('type: Post', [post]).widths, {}, 'no widths line: every column its usual width');
 assert.deepStrictEqual(L.parseWidths('Cost, USD 120, Nope 90, Title 200', ['title', 'cost, usd']), { 'cost, usd': 120, title: 200 }, 'a name with a comma keeps its width; an unknown column is skipped');
 assert.strictEqual(L.widthsText(['Title', 'Status', 'Publish'], { publish: 120, title: 200, status: 0 }), 'Title 200, Publish 120', 'table order; a column given back its usual width is left out');
+assert.deepStrictEqual(L.parseWidths(L.widthsText(['Title', L.colKey('Title')], { title: 200, 'title (field)': 90 }), ['title', L.colKey('title')]), { title: 200, 'title (field)': 90 }, 'a field called Title keeps its own width apart from the Title column');
+{ const ts = L.cleanTypes([{ name: 'ContentPlan', color: 'blue', aliases: [], fields: [], where: 'note' }, { name: 'Meeting', color: 'cyan', aliases: ['call'], fields: [], where: 'note' }]);
+  assert.strictEqual(L.tableTypeName('Content plan', ts), 'ContentPlan2', 'a table title makes a new type, never one already there');
+  assert.strictEqual(L.tableTypeName('Reading list 2027', ts), 'ReadingList2027', 'words join into one name');
+  assert.strictEqual(L.tableTypeName('call', ts), 'Call2', 'another type\'s other name is taken too');
+  assert.strictEqual(L.tableTypeName('', ts), 'Table', 'no title: Table');
+  assert.strictEqual(L.tableTypeName('task', ts), 'Task2', 'not the built-in task');
+  assert.strictEqual(L.tableTypeName('2027', ts), 'Table', 'a number alone is no name');
+  assert.strictEqual(L.tableTypeName('Work', ts, ['#work', '#home']), 'Work2', 'a tag bullets already use is taken'); }
+{ const row = { text: 'Kickoff', note: 'Kickoff', fields: { people: '[[Ann Lee|Ann]], [[Bob]]' } };
+  assert.ok(L.rowMatches(row, [{ field: 'People', value: 'Ann', not: false }]), 'a field with several links matches any one of them (alias)');
+  assert.ok(L.rowMatches(row, [{ field: 'People', value: 'Ann Lee', not: false }]), 'any one of them (note name)');
+  assert.ok(L.rowMatches(row, [{ field: 'People', value: 'Bob', not: false }]), 'the second link');
+  assert.ok(!L.rowMatches(row, [{ field: 'People', value: 'Ann', not: true }]), '"is not Ann" leaves it out');
+  assert.ok(!L.rowMatches(row, [{ field: 'People', value: 'Cy', not: false }]), 'another name does not match'); }
+{ const row = { text: 'Call [[Ann]] about [[Rent]]', note: 'X', fields: {} };
+  assert.ok(!L.rowMatches(row, [{ field: 'bullet', value: 'Ann', not: false }]), 'words with links in them are not one of the links'); }
 assert.strictEqual(L.setQueryLine('type: Post\nwidths: Title 200', 'widths', ''), 'type: Post', 'every width given back: the line goes');
 // Delete table: the block goes, fences and all; the bullets and the rest of the note stay.
 const del = (s, src = 'type: Post', f = -1, t = -1) => apply(s, L.blockChange(s.split('\n'), src, f, t, null));

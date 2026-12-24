@@ -37,6 +37,9 @@ function iconBox(el, t, icon) {
   setIcon(ic, icon || (t === 'date' ? 'calendar' : L.iconOf(t)));
   return ic;
 }
+// A line's indent: its width (a tab as 4), or with chars its length in characters.
+/** @param {string} s @param {boolean} [chars] */
+const depthOf = (s, chars) => { const w = /^\s*/.exec(s)[0]; return chars ? w.length : w.replace(/\t/g, '    ').length; };
 // A name typed for a new note, with the characters a file name cannot hold taken out.
 /** @param {string} s */
 const cleanName = (s) => s.replace(/[\\/:*?"<>|#^[\]]/g, '').trim();
@@ -88,6 +91,15 @@ class Bullets {
 
   /* ---- settings --------------------------------------------------------------------------------------- */
   saved() { const h = this.host.store[HOST] || {}; return /** @type {Fm} */ (h.bullets || {}); }
+  // Notes whose rows are folded under their line (the arrow left of a task or own-note line).
+  // shortcut: kept by note path, so a renamed note shows its rows again; upgrade by moving the path on rename.
+  foldedRows() { const f = this.saved().folded; return new Set(Array.isArray(f) ? f.filter((x) => typeof x === 'string') : []); }
+  /** @param {string} path */
+  toggleRows(path) {
+    const set = this.foldedRows();
+    if (!set.delete(path)) set.add(path);
+    this.save({ folded: [...set] }).catch((e) => failed('fold the details', e));
+  }
   // Never saved until the first change, so loading LifeWorld writes nothing (criterion 8).
   /** @returns {BtType[]} */
   types() {
@@ -164,8 +176,8 @@ class Bullets {
       && Object.entries(t.props || {}).every(([k, v]) => low(String(fm[k] == null ? '' : fm[k])) === low(v))) || null;
   }
   /** @param {TFile | null} f */
-  // The Person or Company type when f is one of its notes (its color draws the pill), else null.
-  isPerson(f) { const t = this.ownType(f); return t && ['person', 'company'].includes(low(t.name)) ? t : null; }
+  // The Person, Company or Place type when f is one of its notes (its color draws the pill), else null.
+  isPerson(f) { const t = this.ownType(f); return t && ['person', 'company', 'place', 'location'].includes(low(t.name)) ? t : null; }
   // The own-note type whose folder holds f (any properties), for a link chip's icon; null for other notes.
   /** @param {TFile | null} f */
   folderTypeOf(f) { return f ? this.types().find((t) => t.where === 'folder' && t.folder && f.path.startsWith(`${t.folder}/`)) || null : null; }
@@ -604,12 +616,13 @@ class Bullets {
 
   /* ---- field rows read from a note's properties (own-note types and tasks) ------------------------------- */
   // The rows under a bullet that links to a note of its own: el.dataset.path, .type ('task' or the type's name).
-  /** @param {string} path @param {BtType | 'task'} type @param {boolean} [cm] */
-  rowsEl(path, type, cm) {
+  /** @param {string} path @param {BtType | 'task'} type @param {boolean} [cm] @param {boolean} [folded] its line's arrow is folded */
+  rowsEl(path, type, cm, folded) {
     const el = createDiv({ cls: 'lw-bt-rows' });
     el.dataset.path = path;
     el.dataset.type = nameOf(type);
     if (cm) el.dataset.cm = '1';
+    if (folded) el.addClass('is-folded');
     this.fillRows(el);
     return el;
   }
@@ -822,7 +835,7 @@ class Bullets {
     });
     if (!done) new Notice(`Could not find the ${name} line to change. Switch to editing and change it there.`);
   }
-  // A company shows its type's icon where a person shows initials.
+  // A company or place shows its type's icon where a person shows initials.
   /** @param {HTMLElement} a @param {TFile} f @param {BtType} t @param {boolean} [noIcon] */
   personPill(a, f, t, noIcon) {
     a.addClass('lw-bt-person');
@@ -858,11 +871,11 @@ class Bullets {
     const refresh = StateEffect.define();
     this.refreshEffect = refresh;
     class Rows extends WidgetType {
-      /** @param {string} path @param {BtType | 'task'} type @param {string} key */
-      constructor(path, type, key) { super(); this.path = path; this.type = type; this.k = key; }
+      /** @param {string} path @param {BtType | 'task'} type @param {string} key @param {boolean} folded */
+      constructor(path, type, key, folded) { super(); this.path = path; this.type = type; this.k = key; this.folded = folded; }
       /** @param {WidgetType} o */
       eq(o) { return o instanceof Rows && o.k === this.k; }
-      toDOM() { return rowsEl(this.path, this.type, true); }
+      toDOM() { return rowsEl(this.path, this.type, true, this.folded); }
       ignoreEvent() { return true; }
     }
     // A person's initials, or a company's icon, in the round badge.
@@ -906,6 +919,22 @@ class Bullets {
       /** @param {WidgetType} o */
       eq(o) { return o instanceof Icon && L.iconOf(o.type) === L.iconOf(this.type) && colorOf(o.type) === colorOf(this.type); }
       toDOM() { return iconBox(createSpan(), this.type); }
+    }
+    // Obsidian's own fold arrow, left of a line with rows: a click folds or shows the rows (Owner, 2026-12-24).
+    const toggleRows = this.toggleRows.bind(this);
+    class Fold extends WidgetType {
+      /** @param {string} path @param {boolean} folded */
+      constructor(path, folded) { super(); this.path = path; this.folded = folded; }
+      /** @param {WidgetType} o */
+      eq(o) { return o instanceof Fold && o.path === this.path && o.folded === this.folded; }
+      toDOM() {
+        const s = createSpan({ cls: `cm-fold-indicator lw-bt-fold${this.folded ? ' is-collapsed' : ''}` });
+        const d = s.createDiv({ cls: 'collapse-indicator collapse-icon', attr: { role: 'button', 'aria-label': this.folded ? 'Show details' : 'Hide details', 'aria-expanded': String(!this.folded) } });
+        setIcon(d, 'right-triangle');
+        d.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); toggleRows(this.path); });
+        return s;
+      }
+      ignoreEvent() { return true; }
     }
     // A kept-in-note type's field lines as one compact grey row (criterion 17). Clicking a field opens its
     // picker, or for a text field shows the raw lines to type in.
@@ -1042,6 +1071,7 @@ class Bullets {
       const file = fileOf(state);
       if (!isLive(state) || !file) return Decoration.none;
       const types = this.types();
+      const folded = this.foldedRows();
       const doc = state.doc;
       const sel = state.selection.ranges;
       /** @param {number} a @param {number} b */
@@ -1086,7 +1116,13 @@ class Bullets {
           const f = this.ownDest(ln.text, type, file.path);
           if (f && (type === L.TASK ? this.isTaskNote(f) : true)) {
             const fm = (this.app.metadataCache.getFileCache(f) || {}).frontmatter || {};
-            out.push({ from: ln.to, to: ln.to, d: Decoration.widget({ widget: new Rows(f.path, type, JSON.stringify([f.path, nameOf(type), fm, type === L.TASK ? null : type])), side: 1 }) });
+            // shortcut: no arrow on a line with lines indented under it, where Obsidian draws its own; upgrade by folding the rows with Obsidian's fold.
+            const next = Array.from({ length: Math.min(doc.lines - n, 60) }, (_, i) => doc.line(n + 1 + i).text).find((x) => x.trim());
+            const arrow = !!L.listLine(ln.text) && !(next !== undefined && depthOf(next) > depthOf(ln.text));
+            // Rows hide only under a folded arrow: a line with no arrow always shows them.
+            const shut = arrow && folded.has(f.path);
+            if (arrow) { const at = ln.from + depthOf(ln.text, true); out.push({ from: at, to: at, d: Decoration.widget({ widget: new Fold(f.path, shut), side: -1 }) }); }
+            out.push({ from: ln.to, to: ln.to, d: Decoration.widget({ widget: new Rows(f.path, type, JSON.stringify([f.path, nameOf(type), fm, type === L.TASK ? null : type, shut]), shut), side: 1 }) });
           }
           continue;
         }
@@ -1358,7 +1394,7 @@ class AtSuggest extends EditorSuggest {
   renderSuggestion(c, el) {
     el.addClass('lw-bt-suggest');
     if (c.kind === 'setup') { iconBox(el, c.type, 'folder-search'); el.createSpan({ cls: 'lw-bt-sname lw-bt-create', text: `Choose where ${c.type.name} notes are` }); return; }
-    if (c.kind === 'new') { iconBox(el, c.type, 'plus'); el.createSpan({ cls: 'lw-bt-sname lw-bt-create', text: `Add ${c.name} as a new ${c.type.name}` }); return; }
+    if (c.kind === 'new') { iconBox(el, c.type); el.createSpan({ cls: 'lw-bt-sname lw-bt-create', text: `Add ${c.name} as a new ${c.type.name}` }); return; }
     if (c.kind === 'type') { iconBox(el, c.type); el.createSpan({ cls: 'lw-bt-sname', text: shownName(c.type) }); el.createSpan({ cls: 'lw-bt-more', text: '›' }); return; }
     if (c.kind === 'day') { iconBox(el, 'date'); el.createSpan({ cls: 'lw-bt-sname', text: c.row.name }); if (c.row.right !== c.row.name) el.createSpan({ cls: 'lw-bt-hint', text: c.row.right }); return; }
     if (c.kind === 'pickdate') { iconBox(el, 'date', 'calendar-plus'); el.createSpan({ cls: 'lw-bt-sname lw-bt-create', text: 'Pick a date…' }); return; }
@@ -1550,7 +1586,7 @@ class TypePickModal extends SuggestModal {
   /** @param {NoteRow | { kind: 'new', name: string }} c @param {HTMLElement} el */
   renderSuggestion(c, el) {
     el.addClass('lw-bt-suggest');
-    if (c.kind === 'new') { iconBox(el, this.type, 'plus'); el.createSpan({ cls: 'lw-bt-sname lw-bt-create', text: `Add ${c.name} as a new ${this.type.name}` }); return; }
+    if (c.kind === 'new') { iconBox(el, this.type); el.createSpan({ cls: 'lw-bt-sname lw-bt-create', text: `Add ${c.name} as a new ${this.type.name}` }); return; }
     iconBox(el, this.type);
     el.createSpan({ cls: 'lw-bt-sname', text: c.name });
     el.createSpan({ cls: 'lw-bt-label', text: this.type.name });
@@ -1652,7 +1688,8 @@ class TextModal extends Modal {
 }
 
 /* ---- the live list block (criterion 5), grown into a table (bullet-table job, approved mockup-bullet-table.html) ---- */
-// "Insert editable table" (criterion 1; not Obsidian's own "Insert table", which makes a plain Markdown table): a title and a type; a new type's name opens the usual type box first.
+// "Insert editable table" (criterion 1; not Obsidian's own "Insert table", which makes a plain Markdown table): only a title.
+// The rows' type is made from the title, so nothing is picked; columns and their kinds are added in the table (Owner, 2026-12-24).
 class TableModal extends Modal {
   /** @param {Bullets} b @param {(title: string, type: BtType) => unknown} done */
   constructor(b, done) { super(b.app); this.b = b; this.done = done; }
@@ -1660,24 +1697,14 @@ class TableModal extends Modal {
     this.setTitle('Insert editable table');
     const el = this.contentEl;
     el.addClass('lw-bt-form');
-    const types = this.b.types();
-    let title = ''; let pick = types.length ? types[0].name : ''; let name = '';
+    let title = '';
     new Setting(el).setName('Title').addText((x) => x.setPlaceholder('Content plan').onChange((v) => { title = v.trim(); }));
-    new Setting(el).setName('Rows are bullets of type').addDropdown((d) => {
-      for (const t of types) d.addOption(t.name, `#${t.name}`);
-      d.addOption('', 'New type…').setValue(pick).onChange((v) => { pick = v; fresh.settingEl.toggle(!v); });
-    });
-    const fresh = new Setting(el).setName("New type's name").addText((x) => x.setPlaceholder('Post').onChange((v) => { name = v; }));
-    fresh.settingEl.toggle(!pick);
-    const msg = el.createDiv({ cls: 'lw-bt-warn' });
     const go = () => {
-      const wanted = pick || L.tagName(name);
-      if (!wanted) { msg.setText('The name can hold letters, numbers, - and _ only.'); return; }
-      const type = L.typeFor(types, wanted);
-      if (type === L.TASK) { msg.setText('Tasks have their own lists. Pick another name.'); return; }
+      const types = this.b.types();
+      /** @type {BtType} */
+      const type = { name: L.tableTypeName(title, types, this.app.metadataCache.getTags ? Object.keys(this.app.metadataCache.getTags()) : []), color: L.COLORS[types.length % L.COLORS.length], aliases: [], fields: [], where: 'note' };
       this.close();
-      if (type) this.done(title, type);
-      else new TypeModal(this.b, { name: wanted, onDone: (t, other) => this.done(title, other || t) }).open();
+      this.b.saveTypes([...types, type]).then(() => this.done(title, type)).catch((e) => failed('make the table', e));
     };
     formButtons(this, 'Insert', go);
   }
@@ -1897,8 +1924,8 @@ class LiveList extends MarkdownRenderChild {
     const now = new Map();
     const fit = () => table.style.setProperty('--lw-bt-tw', `${[...now.values()].reduce((a, b) => a + b, ADD_WIDTH)}px`);
     const hr = table.createEl('thead').createEl('tr');
-    /** @param {string} name @param {string} by @param {BtField['kind']} kind */
-    const header = (name, by, kind) => {
+    /** @param {string} name @param {string} by @param {BtField['kind']} kind @param {string} [key] its name in the widths line */
+    const header = (name, by, kind, key = name) => {
       const on = q.sort && low(q.sort.field) === low(by) ? q.sort : null;
       const th = hr.createEl('th', { cls: kind === 'number' ? 'is-number' : '', attr: { 'data-cell': `sort:${by}`, 'aria-sort': on ? (on.desc ? 'descending' : 'ascending') : 'none' } });
       const s = th.createSpan({ cls: 'lw-bt-th' });
@@ -1908,12 +1935,12 @@ class LiveList extends MarkdownRenderChild {
       if (on) setIcon(s.createSpan({ cls: 'lw-bt-kind' }), on.desc ? 'arrow-up' : 'arrow-down');
       press(th, () => { const n = L.nextSort(q.sort, by); return this.setSource('sort', L.sortText(n, [...fields.map((f) => f.name), 'bullet', 'note'])); });
       const col = cols.createEl('col');
-      const size = (/** @type {number} */ w) => { now.set(name, w); col.style.setProperty('--lw-bt-w', `${w}px`); fit(); };
-      size(q.widths[low(name)] || (by === 'Bullet' ? 240 : KIND_WIDTHS[kind]));
-      if (isNote(this.sourcePath)) this.drawGrip(th, name, q, size, () => now.get(name) || 0);
+      const size = (/** @type {number} */ w) => { now.set(key, w); col.style.setProperty('--lw-bt-w', `${w}px`); fit(); };
+      size(q.widths[low(key)] || (by === 'Bullet' ? 240 : KIND_WIDTHS[kind]));
+      if (isNote(this.sourcePath)) this.drawGrip(th, name, key, q, size, () => now.get(key) || 0);
     };
     header('Title', 'Bullet', 'text');
-    for (const f of fields) header(f.name, f.name, f.kind);
+    for (const f of fields) header(f.name, f.name, f.kind, L.colKey(f.name));
     const add = hr.createEl('th', { cls: 'is-add', attr: { 'data-cell': 'add', 'aria-label': 'Add column' } });
     const plus = add.createSpan({ cls: 'lw-bt-th' });
     setIcon(plus.createSpan({ cls: 'lw-bt-kind' }), 'plus');
@@ -1939,16 +1966,16 @@ class LiveList extends MarkdownRenderChild {
   }
   // The edge of a header: drag it, or Left and Right arrows on it, to make the column wider or narrower; a double click
   // gives the column back its usual width. The width is kept in the table's own lines.
-  /** @param {HTMLElement} th @param {string} name @param {import('./logic').BtQuery} q @param {(w: number) => void} size @param {() => number} width */
-  drawGrip(th, name, q, size, width) {
+  /** @param {HTMLElement} th @param {string} name @param {string} key @param {import('./logic').BtQuery} q @param {(w: number) => void} size @param {() => number} width */
+  drawGrip(th, name, key, q, size, width) {
     const grip = th.createDiv({ cls: 'lw-bt-grip', attr: { role: 'separator', 'aria-orientation': 'vertical', 'aria-label': `Width of ${name}`, tabindex: '0' } });
     const save = (/** @type {number | null} */ w) => {
-      const widths = { ...q.widths, [low(name)]: w || 0 };
-      this.setSource('widths', L.widthsText(['Title', ...q.type.fields.map((f) => f.name)], widths)).catch((err) => failed('column width', err));
+      const widths = { ...q.widths, [low(key)]: w || 0 };
+      this.setSource('widths', L.widthsText(['Title', ...q.type.fields.map((f) => L.colKey(f.name))], widths)).catch((err) => failed('column width', err));
     };
     let from = 0;
     grip.addEventListener('click', (e) => e.stopPropagation());
-    grip.addEventListener('dblclick', (e) => { e.stopPropagation(); if (q.widths[low(name)]) save(null); });
+    grip.addEventListener('dblclick', (e) => { e.stopPropagation(); if (q.widths[low(key)]) save(null); });
     grip.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       e.preventDefault(); e.stopPropagation();

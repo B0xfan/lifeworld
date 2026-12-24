@@ -124,6 +124,17 @@ function tagName(s) {
   return /^[\p{L}\p{N}_-]+$/u.test(t) && !/^\d+$/.test(t) ? t : '';
 }
 
+// The type a new table makes for its rows, from the table's title: "Content plan" -> ContentPlan, a name no type
+// has yet and no bullet uses as a tag (ContentPlan2, ...); no usable title -> Table (Owner, 2026-12-24: "I shouldn't have to pick anything").
+/** @param {string} title @param {BtType[]} types @param {string[]} [tags] tags in the vault, "#work" */
+function tableTypeName(title, types, tags = []) {
+  const base = tagName(String(title || '').split(/[^\p{L}\p{N}_-]+/u).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join('')) || 'Table';
+  const used = new Set(tags.map((t) => low(t.replace(/^#/, ''))));
+  let name = base;
+  for (let i = 2; typeFor(types, name) || used.has(low(name)); i++) name = `${base}${i}`;
+  return name;
+}
+
 // The type a tag means: its name or one of its other names, any case. task -> 'task'.
 /** @param {BtType[]} types @param {string} tag @returns {BtType | 'task' | null} */
 function typeFor(types, tag) {
@@ -510,7 +521,7 @@ function parseQuery(src, types) {
   }
   const sort = sortFrom(sortBy, fieldNames);
   if (sortBy && !sort) dropped.push(sortBy);
-  const widths = parseWidths(widthsLine, ['title', ...type.fields.map((f) => low(f.name))]);
+  const widths = parseWidths(widthsLine, ['title', ...type.fields.map((f) => low(colKey(f.name)))]);
   return { type, where, project: !!q.project, note: !!q.note, title: q.title || '', sort, dropped, widths };
 }
 // Column widths a person dragged: "widths: Title 240, From 120" (pixels), for the table's columns (names, lower case).
@@ -530,6 +541,9 @@ function parseWidths(val, names) {
   return out;
 }
 const MIN_WIDTH = 48; const MAX_WIDTH = 1200;
+// A field's name in the widths line; a field called Title is "Title (field)" so it keeps its own width apart from the built-in Title column.
+/** @param {string} name */
+const colKey = (name) => (low(name) === 'title' ? `${name} (field)` : name);
 // The widths line for these columns, in table order; a column with no width of its own is left out.
 /** @param {string[]} names @param {Record<string, number>} widths */
 const widthsText = (names, widths) => names.filter((n) => widths[low(n)]).map((n) => `${n} ${widths[low(n)]}`).join(', ');
@@ -560,10 +574,16 @@ const rowValue = (row, k) => (own(row.fields, k) ? row.fields[k] : k === 'bullet
 function rowMatches(row, where, fields = []) {
   return where.every((w) => {
     const k = low(w.field);
-    const v = low(plain(rowValue(row, k)));
+    const raw = rowValue(row, k);
+    const v = low(plain(raw));
     const n = fields.some((f) => f.kind === 'number' && low(f.name) === k) ? parseNumber(w.value) : null;
-    // [[Tom Baker|Tom]] is Tom Baker too, so a filter by the note's name finds a link that shows an alias.
-    const hit = low(w.value) === 'empty' ? v === '' : n !== null ? parseNumber(v) === n : [v, low(plain(rowValue(row, k), true))].includes(low(plain(w.value)));
+    // [[Tom Baker|Tom]] is Tom Baker too, so a filter by the note's name finds a link that shows an alias;
+    // a field holding several links ("[[Ann]], [[Bob]]") is Ann when any one of them is.
+    const links = String(raw || '').match(/\[\[[^\]]*\]\]/g) || [];
+    // Only a value that is nothing but links: "Call [[Ann]] about rent" is not Ann.
+    const onlyLinks = links.length > 1 && !String(raw).replace(/\[\[[^\]]*\]\]/g, '').replace(/[\s,;]+/g, '');
+    const names = [v, low(plain(raw, true)), ...(onlyLinks ? links.flatMap((l) => [low(plain(l)), low(plain(l, true))]) : [])];
+    const hit = low(w.value) === 'empty' ? v === '' : n !== null ? parseNumber(v) === n : names.includes(low(plain(w.value)));
     return w.not ? !hit : hit;
   });
 }
@@ -878,4 +898,4 @@ function wikiLink(lt, own, name, inTable) {
   return `[[${lt}${lt === shown ? '' : `${inTable ? '\\|' : '|'}${shown}`}]]`;
 }
 
-export { LATER, wikiLink, MIN_WIDTH, parseWidths, widthsText, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, aliasHint, withAliasRows, nameLike, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };
+export { LATER, tableTypeName, wikiLink, MIN_WIDTH, parseWidths, widthsText, colKey, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, aliasHint, withAliasRows, nameLike, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };
