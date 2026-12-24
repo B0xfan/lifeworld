@@ -358,9 +358,7 @@ assert.deepStrictEqual(L.totals(['', 'about 500']), { sum: '0', average: '–' }
 assert.deepStrictEqual(L.totals([]), { sum: '0', average: '–' });
 assert.deepStrictEqual(L.totals(['0.1', '0.2', '0']), { sum: '0.3', average: '0.1' }, 'a 0 counts; no 0.30000000000000004');
 assert.strictEqual(L.parseNumber(L.formatNumber(-1234567.25)), -1234567.25, 'what is shown reads back');
-// Criterion 9: sort, reverse, clear; numbers by size, empty cells last both ways.
-assert.deepStrictEqual([L.nextSort(null, 'Publish'), L.nextSort({ field: 'publish', desc: false }, 'Publish'), L.nextSort({ field: 'Publish', desc: true }, 'Publish'), L.nextSort({ field: 'Status', desc: true }, 'Publish')],
-  [{ field: 'Publish', desc: false }, { field: 'Publish', desc: true }, null, { field: 'Publish', desc: false }]);
+// Criterion 9: numbers sort by size, empty cells last both ways.
 const nrows = ['860', '', '1,240', 'about 500', '-2'].map((v) => ({ text: v, note: 'n', fields: { impressions: v } }));
 const byNum = (desc) => L.sortRows(nrows, { field: 'Impressions', desc }, (v) => L.parseNumber(v) ?? v).map((r) => r.text);
 assert.deepStrictEqual(byNum(false), ['-2', '860', '1,240', 'about 500', '']);

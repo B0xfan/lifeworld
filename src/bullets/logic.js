@@ -624,12 +624,6 @@ function totals(values) {
   const sum = nums.reduce((a, b) => a + b, 0);
   return { sum: formatNumber(sum), average: nums.length ? formatNumber(sum / nums.length, 2) : '–' };
 }
-// A click on a column header (criterion 9): sorts by it, then reversed, then not at all.
-/** @param {BtSort | null} sort @param {string} field @returns {BtSort | null} */
-function nextSort(sort, field) {
-  if (!sort || low(sort.field) !== low(field)) return { field, desc: false };
-  return sort.desc ? null : { field, desc: true };
-}
 // The block's text with its `key:` line set to val, or taken out when val is ''. A new title goes on top, others last.
 /** @param {string} src @param {string} key @param {string} val */
 function setQueryLine(src, key, val) {
@@ -898,4 +892,4 @@ function wikiLink(lt, own, name, inTable) {
   return `[[${lt}${lt === shown ? '' : `${inTable ? '\\|' : '|'}${shown}`}]]`;
 }
 
-export { LATER, tableTypeName, wikiLink, MIN_WIDTH, parseWidths, widthsText, colKey, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, aliasHint, withAliasRows, nameLike, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };
+export { LATER, tableTypeName, wikiLink, MIN_WIDTH, parseWidths, widthsText, colKey, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, aliasHint, withAliasRows, nameLike, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };

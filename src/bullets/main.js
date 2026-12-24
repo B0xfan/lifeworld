@@ -2213,7 +2213,7 @@ class LiveList extends MarkdownRenderChild {
     const types = this.b.types();
     const now = types.find((t) => t.name === q.type.name);
     if (!now) { new Notice(`There is no type called ${q.type.name} any more.`); return; }
-    await this.b.saveTypes(types.map((t) => (t === now ? { ...t, fields: t.fields.filter((f) => L.propKey(f.name) !== L.propKey(name)) } : t)));
+    await this.b.saveTypes(types.map((t) => (t === now ? { ...t, fields: t.fields.filter((f) => low(f.name) !== low(name)) } : t)));
     // A sort by the column it no longer has would only say "has no field" over the table.
     if (q.sort && low(q.sort.field) === low(name)) await this.setSource('sort', ''); else this.drawSoon(0);
   }
