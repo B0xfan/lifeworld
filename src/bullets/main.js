@@ -1123,10 +1123,11 @@ class Bullets {
             const fm = (this.app.metadataCache.getFileCache(f) || {}).frontmatter || {};
             // shortcut: no arrow on a line with lines indented under it, where Obsidian draws its own; upgrade by folding the rows with Obsidian's fold.
             /** @type {string | undefined} */ let next; for (let i = n + 1; i <= Math.min(doc.lines, n + 60) && next === undefined; i++) if (doc.line(i).text.trim()) next = doc.line(i).text;
-            const arrow = !!L.listLine(ln.text) && !(next !== undefined && depthOf(next) > depthOf(ln.text));
+            // On a plain typed line too (no dash), where Obsidian draws no arrow of its own (not a heading, which has one); side -2 puts it before the type's icon.
+            const arrow = !/^\s*#{1,6}\s/.test(ln.text) && !(next !== undefined && depthOf(next) > depthOf(ln.text));
             // Rows hide only under a folded arrow: a line with no arrow always shows them.
             const shut = arrow && folded.has(f.path);
-            if (arrow) { const at = ln.from + depthOf(ln.text, true); out.push({ from: at, to: at, d: Decoration.widget({ widget: new Fold(f.path, shut), side: -1 }) }); }
+            if (arrow) { const at = ln.from + depthOf(ln.text, true); out.push({ from: at, to: at, d: Decoration.widget({ widget: new Fold(f.path, shut), side: -2 }) }); }
             out.push({ from: ln.to, to: ln.to, d: Decoration.widget({ widget: new Rows(f.path, type, JSON.stringify([f.path, nameOf(type), fm, type === L.TASK ? null : type, shut]), shut), side: 1 }) });
           }
           continue;
