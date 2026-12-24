@@ -494,4 +494,12 @@ assert.strictEqual(delRow('a\n- Cart #Gear\n\t- Price:: 4\n\t\t- note\n- Kayak #
 assert.strictEqual(delRow('a\n- Cart #Gear\n\t- Price:: 4', 1), 'a');
 assert.strictEqual(delRow('- Cart #Gear\n\t- Price:: 4', 0), '');
 assert.strictEqual(delRow('- Cart #Gear\n\n- Kayak #Gear', 0), '\n- Kayak #Gear');
+// Past a blank line inside it (a code block under the bullet), never into the next row.
+assert.strictEqual(delRow('- Cart #Gear\n\t```\n\ta\n\n\tb\n\t```\n\n- Kayak #Gear', 0), '\n- Kayak #Gear');
+assert.strictEqual(delRow('- Cart #Gear\n\t- note\n\n\t- more\n- Kayak #Gear', 0), '- Kayak #Gear');
+// A deleted row, and a row nested in it, follow onto no other bullet; the rows around it still follow.
+for (const [s, i] of [['- A #Post\n\t- B #Post\n- C #Post\n- D #Post', 0], ['- X #Post\n- A #Post\n\t- B #Post', 1]]) {
+  const moved = L.followRows(rowsOf(s), s.split('\n'), L.rowDelete(s.split('\n'), i), post).map(({ row, now }) => `${L.plain(row.text)}>${now.line}`);
+  assert.deepStrictEqual(moved, i ? ['X>0'] : ['C>0', 'D>1'], s);
+}
 console.log('bullet table self-check: OK');

@@ -2213,12 +2213,20 @@ class LiveList extends MarkdownRenderChild {
   /** @param {TableRow} r @param {BtType} type */
   async deleteRow(r, type) {
     await r.pending;
+    const f = this.b.app.vault.getAbstractFileByPath(r.path);
+    const ed = this.b.editorOf(r.path);
+    const now = ed ? ed.getValue() : f instanceof TFile ? await this.b.app.vault.cachedRead(f) : '';
+    const lines = now.split('\n');
+    const at = L.findRow(L.rowsIn(now, type), r);
+    if (!at) { new Notice(`The row's bullet changed in ${r.note} since the table was drawn, so nothing was deleted.`); this.drawSoon(0); return; }
     const words = L.plain(r.text);
-    const more = r.under.split('\n').filter((l) => l.trim() && !L.fieldLine(l)).length;
+    const more = lines.slice(at.line + 1, L.rowEnd(lines, at.line)).filter((l) => l.trim() && !L.fieldLine(l)).length;
     const text = `Delete ${words ? `the ${words} row` : 'this row'}? Its bullet${more ? ` and the ${more} other line${more === 1 ? '' : 's'} under it` : ''} will be taken out of ${r.note}.${r.dest ? ` The ${r.dest.basename} note itself stays.` : ''}`;
     if (!(await confirmAction(this.b.app, 'Delete row', text, 'Delete'))) return;
-    const ok = await this.edit(r.path, type, (lines) => { const at = L.findRow(L.rowsIn(lines.join('\n'), type), r); return at && L.rowDelete(lines, at.line); });
-    if (ok) this.drawSoon(0); else new Notice(`The row's bullet changed in ${r.note} since the table was drawn, so nothing was deleted.`);
+    const ok = await this.edit(r.path, type, (ls) => { const was = L.findRow(L.rowsIn(ls.join('\n'), type), r); return was && L.rowDelete(ls, was.line); });
+    // The keyboard stays in the table, where Cmd+Z takes the delete back.
+    if (ok) this.focusOn = isNote(this.sourcePath) ? 'new' : 'title'; else new Notice(`The row's bullet changed in ${r.note} since the table was drawn, so nothing was deleted.`);
+    this.drawSoon(0);
   }
   // The field goes from the type, so from every table of it; values already written stay in the notes.
   /** @param {import('./logic').BtQuery} q @param {string} name */

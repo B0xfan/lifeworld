@@ -714,9 +714,11 @@ function followRows(rows, lines, c, type) {
   const before = rowsIn(lines.join('\n'), type);
   const after = rowsIn(applyChange(lines, c), type);
   const grown = c.text.split('\n').length - 1 - (c.to.line - c.from.line);
+  // A bullet whose line the change takes out whole (Delete row, and the rows nested in it) follows nowhere.
+  const gone = (/** @type {number} */ i) => (i > c.from.line || (i === c.from.line && c.from.ch === 0 && c.to.line > i)) && (i < c.to.line || (i === c.to.line && c.to.ch > 0));
   return rows.flatMap((row) => {
     const was = findRow(before, row);
-    const now = was && after.find((x) => x.line === was.line + (was.line > c.from.line ? grown : 0));
+    const now = was && !gone(was.line) && after.find((x) => x.line === was.line + (was.line > c.from.line ? grown : 0));
     return now ? [{ row, now }] : [];
   });
 }
@@ -726,11 +728,22 @@ function titleChange(lines, i, words) {
   const l = listLine(lines[i]); const t = tagAtEnd(lines[i]);
   return l && t ? { from: { line: i, ch: l.textAt }, to: { line: i, ch: t.at }, text: words ? `${words} ` : '' } : null;
 }
-// A row taken out (Delete row): its bullet and every line indented under it, as rowsIn counts them.
+// The line after a row's last line: every line indented under its bullet, past blank lines while more indented lines
+// follow (a code block or loose list under it), so nothing of it is left to hang under the bullet above.
+/** @param {string[]} lines @param {number} i */
+function rowEnd(lines, i) {
+  let end = i + 1;
+  for (let j = i + 1; j < lines.length; j++) {
+    if (!lines[j].trim()) continue;
+    if (depthOf(lines[j]) <= depthOf(lines[i])) break;
+    end = j + 1;
+  }
+  return end;
+}
+// A row taken out (Delete row): its bullet and the lines rowEnd counts as its own.
 /** @param {string[]} lines @param {number} i @returns {Change} */
 function rowDelete(lines, i) {
-  let end = i + 1;
-  while (end < lines.length && lines[end].trim() && depthOf(lines[end]) > depthOf(lines[i])) end++;
+  const end = rowEnd(lines, i);
   if (end < lines.length) return { from: { line: i, ch: 0 }, to: { line: end, ch: 0 }, text: '' };
   // The note's last lines: the line break before them goes too.
   const from = i > 0 ? { line: i - 1, ch: lines[i - 1].length } : { line: 0, ch: 0 };
@@ -902,4 +915,4 @@ function wikiLink(lt, own, name, inTable) {
   return `[[${lt}${lt === shown ? '' : `${inTable ? '\\|' : '|'}${shown}`}]]`;
 }
 
-export { LATER, tableTypeName, wikiLink, MIN_WIDTH, parseWidths, widthsText, colKey, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, rowDelete, whereValues, initials, aliasHint, withAliasRows, nameLike, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };
+export { LATER, tableTypeName, wikiLink, MIN_WIDTH, parseWidths, widthsText, colKey, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, rowEnd, rowDelete, whereValues, initials, aliasHint, withAliasRows, nameLike, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };
