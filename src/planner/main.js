@@ -569,13 +569,19 @@ class PlannerPlugin extends Plugin {
     return false;
   }
 
-  async openPlanner() {
+  // month ("2027-02", a month chip in a note): the Month view on that month; none: today.
+  /** @param {string} [month] */
+  async openPlanner(month) {
     const ws = this.app.workspace;
     const existing = ws.getLeavesOfType(VIEW_TYPE);
-    if (existing.length) { ws.revealLeaf(existing[0]); ws.setActiveLeaf(existing[0], { focus: true }); const v = /** @type {PlannerView} */ (existing[0].view); if (v.goToday) v.goToday(); return; }
-    const leaf = ws.getLeaf('tab');
-    await leaf.setViewState({ type: VIEW_TYPE, active: true });
-    ws.revealLeaf(leaf);
+    let leaf = existing[0];
+    if (leaf) { await ws.revealLeaf(leaf); ws.setActiveLeaf(leaf, { focus: true }); } else {
+      leaf = ws.getLeaf('tab');
+      await leaf.setViewState({ type: VIEW_TYPE, active: true });
+      await ws.revealLeaf(leaf);
+    }
+    const v = /** @type {PlannerView} */ (leaf.view);
+    if (month && v.openMonth) v.openMonth(month); else if (existing.length && v.goToday) v.goToday();
   }
 
   projectsPlugin() { return partOf(this.app, 'a4-projects'); }
@@ -1608,6 +1614,8 @@ class PlannerView extends ItemView {
 
   /** @param {string} day */
   openDay(day) { this.mode = 'day'; this.plugin.data.mode = 'day'; this.anchor = day; this.render(); this.plugin.save(); }
+  /** @param {string} month "2027-02" */
+  openMonth(month) { this.mode = 'month'; this.plugin.data.mode = 'month'; this.anchor = `${month}-01`; this.render(); this.plugin.save(); }
 
   // Month (0.1.15): each day lists its events, then its tasks, four lines and
   // "+N more" (opens that Day). Phone width: dots, and a tap lists the picked

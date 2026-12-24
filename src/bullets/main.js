@@ -152,7 +152,8 @@ class Bullets {
   }
   // A day's link: its daily note's name in the Daily notes format (criterion 4).
   /** @param {string} day */
-  dayLink(day) { const { y, m, d } = partsOf(day); return `[[${scratchNameFor(new Date(y, m - 1, d), dailyNotes(this.app), momentFormat())}]]`; }
+  // A month ("2027-02", month-chip job) is a link of its own name, no note behind it unless one is made.
+  dayLink(day) { if (L.monthOf(day)) return `[[${day}]]`; const { y, m, d } = partsOf(day); return `[[${scratchNameFor(new Date(y, m - 1, d), dailyNotes(this.app), momentFormat())}]]`; }
   // The day a link names when it is a real date in the Daily notes format, its whole name or the name's
   // last part for a format with folders (criterion 10), when that part holds a whole date; null otherwise.
   /** @param {string} linkpath */
@@ -172,14 +173,23 @@ class Bullets {
   dayOfValue(v) {
     const m = /^\[\[([^\]|#^]+)(?:\|[^\]]*)?\]\]$/.exec(v.trim());
     const s = m ? m[1].trim() : v.trim();
-    return this.dayOfLink(s) || (moment && /** @type {MomentFn} */ (/** @type {unknown} */ (moment))(s, 'YYYY-MM-DD', true).isValid() ? s : null);
+    return this.dayOfLink(s) || L.monthOf(s) || (moment && /** @type {MomentFn} */ (/** @type {unknown} */ (moment))(s, 'YYYY-MM-DD', true).isValid() ? s : null);
   }
+  // The day a date box opens on: the day a value holds (a month: its 1st; a date with a time: its day), else today.
+  /** @param {string} [v] */
+  startOf(v) { const d = v ? this.dayOfValue(v) || this.dayOfValue(v.trim().slice(0, 10)) : null; return d ? (L.monthOf(d) ? `${d}-01` : d) : dayOf(new Date()); }
   // Opens the day's note: the one the link finds, else its daily note made as Daily notes would (criteria 7, 9, 13).
   /** @param {string} day @param {string} linkpath @param {string} from @param {import('obsidian').PaneType | boolean} newTab */
+  // A month opens its note if there is one, else the Planner on that month (month-chip job).
   async openDay(day, linkpath, from, newTab) {
     try {
       const { y, m, d } = partsOf(day);
       let f = this.app.metadataCache.getFirstLinkpathDest(linkpath, from);
+      if (!f && L.monthOf(day)) {
+        const planner = PARTS['a4-planner'];
+        if (planner) await planner.openPlanner(day); else new Notice('Turn on the Planner in Settings › LifeWorld to open a month.');
+        return;
+      }
       if (!f) {
         const path = await writeDailyNote(this.app, new Date(y, m - 1, d), (t) => t);
         const made = this.app.vault.getAbstractFileByPath(path);
@@ -199,7 +209,7 @@ class Bullets {
     const today = dayOf(new Date());
     el.empty();
     el.addClass('lw-date-chip');
-    el.toggleClass('is-past', !short && day < today);
+    el.toggleClass('is-past', !short && day < today.slice(0, day.length)); // a month is past once it has ended
     setIcon(el.createSpan({ cls: 'lw-date-icon' }), 'calendar');
     el.appendText(short ? L.dayText(day, today, true) : L.chipText(day, today));
     return el;
@@ -563,7 +573,7 @@ class Bullets {
     for (const fd of type.fields) {
       const v = L.prop(fm, fd.name);
       const text = v == null ? '' : Array.isArray(v) ? v.map(String).join(', ') : String(v);
-      this.row(el, fd.name, L.plain(text), isTyped(fd) ? null : (e) => this.pickValue(e, fd, (val) => this.app.fileManager.processFrontMatter(f, (m) => { this.writeProp(m, fd, val); })),
+      this.row(el, fd.name, L.plain(text), isTyped(fd) ? null : (e) => this.pickValue(e, fd, (val) => this.app.fileManager.processFrontMatter(f, (m) => { this.writeProp(m, fd, val); }), text),
         isTyped(fd) ? () => this.askText(fd.name, text, (val) => this.app.fileManager.processFrontMatter(f, (m) => this.writeTyped(m, fd, val))) : null);
     }
   }
@@ -597,10 +607,16 @@ class Bullets {
       m.showAtMouseEvent(e);
     });
     const due = fm[cfg.F.due] == null ? '' : String(fm[cfg.F.due]);
-    this.row(el, 'Due', due ? due.replace('T', ' ') : '', (e) => this.pickValue(e, { name: 'Due', kind: 'date' }, (v) => run(() => eng.setDue(f.path, v || null))));
+    this.row(el, 'Due', due ? due.replace('T', ' ') : '', (e) => this.pickValue(e, { name: 'Due', kind: 'date' }, (v) => run(() => eng.setDue(f.path, v || null)), due));
     const proj = fm[cfg.F.projects];
     const list = (Array.isArray(proj) ? proj : proj == null ? [] : [proj]).map((x) => L.plain(String(x)));
-    this.row(el, 'Project', list.join(', '), null);
+    // Projects' own project box (areas, open projects, No project), written through the task engine.
+    // setProject(null) takes off the first project only, so "No project" takes off each one the row shows.
+    this.row(el, 'Project', list.join(', '), () => run(async () => {
+      const p = await pj.pickProject(list.length > 0);
+      if (p !== null) { if (p !== undefined) await eng.setProject(f.path, p); return; }
+      for (let i = 0; i < list.length; i++) await eng.setProject(f.path, null);
+    }));
   }
   // One row: the name small and muted, the value (or a faint Empty), a ▾ when it has a picker.
   /** @param {HTMLElement} el @param {string} name @param {string} value @param {((e: MouseEvent) => unknown) | null} onPick @param {(() => unknown) | null} [onEdit] */
@@ -620,15 +636,18 @@ class Bullets {
     r.addEventListener('click', go);
     r.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') go(e); });
   }
-  // The picker for a field (criterion 4): Choice a menu, Date a date box, Link the note finder. val null = clear.
-  /** @param {MouseEvent} e @param {BtField} fd @param {(val: string | null) => unknown} done */
-  pickValue(e, fd, done) {
+  // The picker for a field (criterion 4): Choice a menu, Date the calendar (on the day it holds), Link the note finder. val null = clear.
+  /** @param {MouseEvent} e @param {BtField} fd @param {(val: string | null) => unknown} done @param {string} [now] the value it holds */
+  pickValue(e, fd, done, now) {
     if (fd.kind === 'choice') {
       const m = new Menu();
       for (const o of fd.options || []) m.addItem((it) => it.setTitle(o).onClick(() => done(o)));
       m.addItem((it) => it.setTitle('Clear').setIcon('x').onClick(() => done(null)));
       if (e && typeof e.clientX === 'number' && (e.clientX || e.clientY)) m.showAtMouseEvent(e); else m.showAtPosition({ x: 100, y: 100 });
-    } else if (fd.kind === 'date') new DateModal(this.app, fd.name, done).open();
+    } else if (fd.kind === 'date') {
+      const time = /^\d{4}-\d{2}-\d{2}(T.+)$/.exec((now || '').trim()); // a new day keeps the clock time ("2026-12-30T14:00")
+      new DatePickModal(this.app, this.startOf(now), (d) => done(d + (time ? time[1] : '')), () => done(null)).open();
+    }
     else if (fd.kind === 'link') {
       /** @param {TFile} f */
       const put = (f) => done(this.linkTo(f, ''));
@@ -677,7 +696,7 @@ class Bullets {
       const raw = a.getAttribute('data-href') || '';
       const href = raw.split('#')[0];
       // Only a plain day link: one with its own words or a #heading stays a normal link.
-      const day = raw === href && a.textContent === raw ? this.dayOfLink(href) : null;
+      const day = raw === href && a.textContent === raw ? this.dayOfLink(href) || L.monthOf(href) : null;
       if (day) {
         // Reading view cannot edit: a click opens the day's note (criterion 9); a Projects page opens it in a new tab like its other links.
         this.fillDateChip(a, day);
@@ -728,7 +747,8 @@ class Bullets {
         const info = ctx.getSectionInfo(el);
         const rel = Number(item.getAttribute('data-line'));
         const line = info && Number.isFinite(rel) ? info.lineStart + rel : -1;
-        this.pickValue(e, fd, (val) => this.writeField(ctx.sourcePath, line, fd.name, val, fd.kind === 'link'));
+        const fl = line >= 0 && info ? L.fieldLine(info.text.split('\n')[line] || '') : null;
+        this.pickValue(e, fd, (val) => this.writeField(ctx.sourcePath, line, fd.name, val, fd.kind === 'link'), fl ? fl.value : '');
       });
     }
   }
@@ -866,7 +886,7 @@ class Bullets {
               const now = lineNo <= view.state.doc.lines ? view.state.doc.line(lineNo) : null;
               const fl2 = now ? L.fieldLine(now.text) : null;
               if (now && fl2 && low(fl2.name) === low(r.name)) view.dispatch({ changes: { from: now.from + fl2.valueAt, to: now.to, insert: fd.kind === 'link' ? L.addLink(fl2.value, val) : val || '' } });
-            });
+            }, r.value);
           };
           f.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
           f.addEventListener('click', go);
@@ -906,7 +926,7 @@ class Bullets {
             if (!fl || low(fl.name) !== low(this.fd.name)) return;
             // Through the editor, so it is one Cmd+Z (criterion 4).
             view.dispatch({ changes: { from: ln.from + fl.valueAt, to: ln.to, insert: this.fd.kind === 'link' ? L.addLink(fl.value, val) : val || '' } });
-          });
+          }, lineNo <= view.state.doc.lines ? (L.fieldLine(view.state.doc.line(lineNo).text) || { value: '' }).value : '');
         };
         el.addEventListener('click', go);
         el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') go(e); });
@@ -926,7 +946,7 @@ class Bullets {
       eq(o) { return o instanceof DateChip && o.day === this.day && o.raw === this.raw && o.today === this.today; }
       /** @param {import('@codemirror/view').EditorView} view */
       toDOM(view) {
-        const el = fillDateChip(createSpan({ attr: { role: 'button', 'aria-label': `${L.dayText(this.day, this.today)}. Click to change, ${Platform.isMacOS ? 'Cmd' : 'Ctrl'}+click to open the day` } }), this.day);
+        const el = fillDateChip(createSpan({ attr: { role: 'button', 'aria-label': `${L.dayText(this.day, this.today)}. Click to change, ${Platform.isMacOS ? 'Cmd' : 'Ctrl'}+click to open the ${L.monthOf(this.day) ? 'month' : 'day'}` } }), this.day);
         el.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
         el.addEventListener('click', (e) => {
           e.preventDefault(); e.stopPropagation();
@@ -942,7 +962,8 @@ class Bullets {
             if (view.state.doc.sliceString(at, at + raw.length) !== raw) { new Notice('The date was not changed: the line changed meanwhile.'); return; }
             view.dispatch({ changes: { from, to, insert } });
           };
-          new DatePickModal(app, this.day, (day) => change(at, at + raw.length, dayLink(day)), () => {
+          const start = L.monthOf(this.day) ? `${this.day}-01` : this.day;
+          new DatePickModal(app, start, (day) => change(at, at + raw.length, dayLink(day)), () => {
             // Clear (criterion 7): the link and one space next to it go, the one after first; never the
             // space of a "- ", "- [ ] ", "> " or "## " marker, or the line would lose its bullet, quote or heading.
             const doc = view.state.doc;
@@ -951,7 +972,7 @@ class Bullets {
             const after = doc.sliceString(at + raw.length, at + raw.length + 1) === ' ';
             const before = !after && at > ln.from && doc.sliceString(at - 1, at) === ' ' && !/^[\s>]*([-*+]( \[.\])?|\d+[.)]( \[.\])?|#{1,6}|\[!\w+\])? $/.test(doc.sliceString(ln.from, at));
             change(before ? at - 1 : at, at + raw.length + (after ? 1 : 0), '');
-          }, open).open();
+          }, (day) => open(day === start ? this.day : day)).open();
         });
         return el;
       }
@@ -990,7 +1011,7 @@ class Bullets {
           // A plain day link only: not one with its own words or a #heading, not an embed, not inside `code`.
           const pre = ln.text.slice(0, m.from - ln.from);
           const plainDay = doc.sliceString(m.from, m.to) === `[[${m.linkpath}]]` && !pre.endsWith('!') && (pre.match(/`/g) || []).length % 2 === 0;
-          const day = plainDay ? this.dayOfLink(m.linkpath) : null;
+          const day = plainDay ? this.dayOfLink(m.linkpath) || L.monthOf(m.linkpath) : null;
           if (day) { out.push({ from: m.from, to: m.to, d: Decoration.replace({ widget: new DateChip(day, doc.sliceString(m.from, m.to)) }) }); continue; }
           const f = this.app.metadataCache.getFirstLinkpathDest(m.linkpath, file.path);
           const pt = f && !this.isTaskNote(f) ? this.isPerson(f) : null;
@@ -1263,7 +1284,7 @@ class AtSuggest extends EditorSuggest {
     // After a space with nothing found, the @ was just text ("@noon today"): the menu closes.
     if (!hits.length && !dates.length && /\s/.test(q)) return [];
     // "@Tom" still offers "Add Tom as a new Person" after Tomorrow; a whole date ("@tomorrow", "@dec 30") does not.
-    const whole = dates.length > 0 && /\s/.test(q.trim()) || dates.some((d) => d.kind === 'day' && low(d.row.name) === low(q.trim()));
+    const whole = dates.length > 0 && /\s/.test(q.trim()) || dates.some((d) => d.kind === 'day' && low(d.row.name) === low(q.trim()) && !L.monthOf(d.row.day));
     const add = hits.length || types.length || whole || !name ? [] : own.map((x) => ({ kind: 'new', name, type: this.withFolder(x, ctx) || x }));
     // Dates before notes (date-shortcut criterion 3), except a note called exactly what was typed ("@Tom").
     const exact = hits.filter((h) => [h.name, ...h.aliases].some((n) => low(n) === low(q.trim())));
@@ -1285,8 +1306,8 @@ class AtSuggest extends EditorSuggest {
       pill.appendText(c.name);
     } else { iconBox(el, c.type); el.createSpan({ cls: 'lw-bt-sname', text: c.name }); }
     const { type: picked, q } = L.atQuery(this.context ? this.context.query : '');
-    const alias = q && !low(c.name).includes(low(q)) ? c.aliases.find((a) => low(a).includes(low(q))) : '';
-    if (alias) el.createSpan({ cls: 'lw-bt-hint', text: `also called ${alias}` });
+    const also = L.aliasHint(c.name, c.aliases, q);
+    if (also) el.createSpan({ cls: 'lw-bt-hint', text: also });
     if (picked === null) el.createSpan({ cls: 'lw-bt-label', text: shownName(c.type) });
   }
   /** @param {AtChoice} c */
@@ -1480,19 +1501,6 @@ class TypePickModal extends SuggestModal {
     }).catch((e) => { console.error('[LifeWorld] link field', e); new Notice(`That did not work. ${e instanceof Error ? e.message : ''}`.trim()); });
   }
 }
-class DateModal extends Modal {
-  /** @param {import('obsidian').App} app @param {string} name @param {(v: string | null) => unknown} done */
-  constructor(app, name, done) { super(app); this.name = name; this.done = done; }
-  onOpen() {
-    this.setTitle(this.name);
-    const input = this.contentEl.createEl('input', { type: 'date', cls: 'lw-bt-date' });
-    new Setting(this.contentEl)
-      .addButton((b) => b.setButtonText('Clear').onClick(() => { this.close(); this.done(null); }))
-      .addButton((b) => b.setButtonText('Set').setCta().onClick(() => { if (!input.value) return; this.close(); this.done(input.value); }));
-    input.focus();
-  }
-  onClose() { this.contentEl.empty(); }
-}
 // The date box (criteria 5, 7): a month of days, Monday first like LifeWorld's other calendars, today
 // outlined, the chosen day filled. Today and Tomorrow set at once; arrows move the day, Enter sets it.
 class DatePickModal extends Modal {
@@ -1681,7 +1689,7 @@ class LiveList extends MarkdownRenderChild {
     this.openOn = '';
     // The note a property was just written to: its redraw does not wait.
     this.wrote = '';
-    /** The editor the table last changed and its text just after, for Cmd+Z in the table (text null: not known yet). @type {{ ed: import('obsidian').Editor, path: string, text: string | null } | null} */
+    /** The editor the table last changed and its text just after, for Cmd+Z in the table. @type {{ ed: import('obsidian').Editor, path: string, text: string } | null} */
     this.undoIn = null;
     /** The rows as drawn; each change the table makes keeps their places right until the next redraw. @type {TableRow[]} */
     this.rows = [];
@@ -1702,7 +1710,7 @@ class LiveList extends MarkdownRenderChild {
       if (this.editing || !u || low(e.key) !== 'z' || e.shiftKey || !Keymap.isModifier(e, 'Mod')) return;
       this.undoIn = null;
       // Only while that editor still shows the note, unchanged since: else the undo would take back other typing, out of sight.
-      if (this.b.editorOf(u.path) !== u.ed || (u.text !== null && u.ed.getValue() !== u.text)) return;
+      if (this.b.editorOf(u.path) !== u.ed || u.ed.getValue() !== u.text) return;
       e.preventDefault(); e.stopPropagation();
       u.ed.undo();
       this.drawSoon(0);
@@ -1779,6 +1787,8 @@ class LiveList extends MarkdownRenderChild {
     const scrolled = el.querySelector('.lw-bt-scroll')?.scrollLeft || 0;
     const had = el.doc.activeElement;
     if (!this.focusOn && had && el.contains(had)) this.focusOn = had.getAttribute('data-cell') || '';
+    // The keyboard comes back to a cell only if it is still in the table, or nowhere: never out of the note's text.
+    if (had && had !== el.doc.body && !el.contains(had)) this.focusOn = '';
     el.empty();
     const box = el.createDiv({ cls: 'lw-bt-list' });
     this.drawHead(box, q, rows.length);
@@ -1949,7 +1959,10 @@ class LiveList extends MarkdownRenderChild {
       const save = (/** @type {string | null} */ to) => { this.saveField(r, type, fd, to).then((ok) => this.saved(ok, cellKey(r, i + 1))).catch((err) => failed('table cell', err)); };
       if (isTyped(fd)) this.type(td, val, fd.name, (to) => this.saveField(r, type, fd, to));
       // A property keeps Obsidian's own date form; a field line links the day's note, as the @ menu's dates do.
-      else if (fd.kind === 'date') new DatePickModal(this.b.app, this.b.dayOfValue(val) || dayOf(new Date()), (d) => save(type.where === 'folder' ? d : this.b.dayLink(d)), val.trim() ? () => save(null) : undefined).open();
+      else if (fd.kind === 'date') {
+        const time = type.where === 'folder' ? /^\d{4}-\d{2}-\d{2}(T.+)$/.exec(val.trim()) : null; // a property's new day keeps its clock time
+        new DatePickModal(this.b.app, this.b.startOf(val), (d) => save(type.where === 'folder' ? d + (time ? time[1] : '') : this.b.dayLink(d)), val.trim() ? () => save(null) : undefined).open();
+      }
       else this.b.pickValue(menuEvent(/** @type {MouseEvent | KeyboardEvent} */ (e), td), fd, save);
     });
   }
@@ -1996,8 +2009,8 @@ class LiveList extends MarkdownRenderChild {
     this.drawSoon(ok && this.wrote ? 500 : 0);
   }
   // After a change the table made to a note open in an editor: Cmd+Z in the table takes it back.
-  /** @param {string} path @param {boolean} [known] */
-  keepUndo(path, known = true) { const ed = this.b.editorOf(path); this.undoIn = ed ? { ed, path, text: known ? ed.getValue() : null } : null; }
+  /** @param {string} path @param {string} [text] the text it holds now, when known */
+  keepUndo(path, text) { const ed = this.b.editorOf(path); this.undoIn = ed ? { ed, path, text: text ?? ed.getValue() } : null; }
   // One change to a note. The rows drawn from it follow: a cell opened before the redraw still knows its bullet.
   /** @param {string} path @param {BtType} type @param {(lines: string[]) => import('./logic').Change | null} make */
   async edit(path, type, make) {
@@ -2021,9 +2034,11 @@ class LiveList extends MarkdownRenderChild {
     if (type.where === 'folder') {
       if (!r.dest) return false;
       this.wrote = r.dest.path;
+      const before = await this.b.app.vault.read(r.dest);
       await this.b.app.fileManager.processFrontMatter(r.dest, (m) => { if (isTyped(fd)) this.b.writeTyped(m, fd, val || ''); else this.b.writeProp(m, fd, val); });
-      // The open editor reloads the file later, so its text is not known yet.
-      this.keepUndo(r.dest.path, false);
+      // The open editor reloads the file later: Cmd+Z in the table works once it shows exactly what was written, and not after other typing.
+      const after = await this.b.app.vault.read(r.dest);
+      if (after === before) this.undoIn = null; else this.keepUndo(r.dest.path, after);
       r.fields[k] = to(r.fields[k]);
       return true;
     }

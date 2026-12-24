@@ -749,9 +749,14 @@ const whereValues = (where, fields) => Object.fromEntries(where.filter((w) => !w
 /* ---- dates in a line (date-shortcut job, approved mockup-date-shortcut.html) ------------------------------ */
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+// A month link's month: "2027-02" (month-chip job); null for anything else.
+/** @param {string} s */
+const monthOf = (s) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(s) ? s : null);
 // "Wed, Dec 23"; another year than today's adds it ("Fri, Jan 1, 2027"); short leaves the weekday off.
+// A month ("2027-02") is "February 2027", short "Feb 2027".
 /** @param {string} day @param {string} today @param {boolean} [short] */
 function dayText(day, today, short) {
+  if (monthOf(day)) { const mo = MONTHS[Number(day.slice(5)) - 1]; return `${short ? mo.slice(0, 3) : mo} ${day.slice(0, 4)}`; }
   const { y, m, d } = partsOf(day);
   const s = `${MONTHS[m - 1].slice(0, 3)} ${d}${y === partsOf(today).y ? '' : `, ${y}`}`;
   return short ? s : `${DAY_NAMES[weekdayOf(day)].slice(0, 3)}, ${s}`;
@@ -759,6 +764,7 @@ function dayText(day, today, short) {
 // A date chip's words (criterion 6): Today, Tomorrow and Yesterday by name.
 /** @param {string} day @param {string} today */
 function chipText(day, today) {
+  if (monthOf(day)) return dayText(day, today);
   const n = daysBetween(today, day);
   return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : dayText(day, today);
 }
@@ -779,7 +785,7 @@ function datesFor(typed, today) {
   /** @type {DateRow[]} */
   const out = [];
   /** @param {string} name @param {string | null} day */
-  const add = (name, day) => { if (day && !out.some((o) => o.day === day)) out.push({ name, day, right: dayText(day, today) }); };
+  const add = (name, day, right = day && dayText(day, today)) => { if (day && right && !out.some((o) => o.day === day)) out.push({ name, day, right }); };
   if (s.length < 2) return out;
   for (const [w, n] of /** @type {[string, number][]} */ ([['today', 0], ['tomorrow', 1], ['yesterday', -1]])) if (w.startsWith(s)) add(w[0].toUpperCase() + w.slice(1), addDays(today, n));
   const wd = /^(next )?([a-z]{2,})$/.exec(s);
@@ -788,7 +794,7 @@ function datesFor(typed, today) {
       if (!low(name).startsWith(wd[2])) return;
       const ahead = ((i - weekdayOf(today) + 6) % 7) + 1;
       if (!wd[1]) add(name, addDays(today, ahead));
-      add(`Next ${name}`, addDays(today, ahead + 7));
+      add(`Next ${name}`, parseDayWord(`next ${low(name)}`, today)); // as quick add reads it: on a Thursday, next Thursday is a week away
     });
   }
   // Anything else LifeWorld's quick add reads as a day (dec 30, 30 dec, 2026-12-30, 12/30, in 3 days, this friday),
@@ -796,13 +802,29 @@ function datesFor(typed, today) {
   const words = s.match(/[a-z]+/g) || [];
   const fakeMonth = words.some((w) => MONTHS.some((mo) => w.length > 3 && w.startsWith(low(mo).slice(0, 3)) && !low(mo).startsWith(w)));
   if (out.length || fakeMonth) return out;
+  // A month alone ("feb", "feb 2027"): the month (month-chip job). This month counts; a past one is next year's.
+  const mo = /^([a-z]{3,})(?: (\d{4}))?$/.exec(s);
+  const mi = mo ? MONTHS.findIndex((x) => low(x).startsWith(mo[1])) : -1;
+  if (mo && mi >= 0) {
+    const y = mo[2] ? Number(mo[2]) : Number(today.slice(0, 4)) + (mi + 1 < Number(today.slice(5, 7)) ? 1 : 0);
+    const month = `${y}-${String(mi + 1).padStart(2, '0')}`;
+    add(MONTHS[mi], month, String(y));
+    return out;
+  }
   // With a year: "feb 1 2027", "1 feb, 27", "2/1/2027" (read as if that year were just starting).
   const y = /^(\d{1,2}\/\d{1,2}|[a-z]+ \d{1,2}(?:st|nd|rd|th)?|\d{1,2}(?:st|nd|rd|th)? [a-z]+)(?:, ?| |\/)(\d{4}|\d{2})$/.exec(s);
   const day = (y && parseDayWord(y[1], `${y[2].length === 2 ? `20${y[2]}` : y[2]}-01-01`)) || parseDayWord(s, today);
   if (day) add(dayText(day, today), day);
-  // A month alone ("feb"): its 1st, so a date shows while the day is still to be typed. Not this month: its 1st is past.
-  if (/^[a-z]{3,}$/.test(s)) MONTHS.forEach((mo, i) => { if (low(mo).startsWith(s) && i + 1 !== Number(today.slice(5, 7))) { const d = parseDayWord(`${low(mo).slice(0, 3)} 1`, today); if (d) add(dayText(d, today), d); } });
   return out;
+}
+
+// A note's other names in the @ menu (owner, 2026-12-24): "also called Tom, Tommy", the one typed first, at most three.
+/** @param {string} name @param {string[]} aliases @param {string} q */
+function aliasHint(name, aliases, q) {
+  const own = [...new Set(aliases.filter((a) => a && low(a) !== low(name)))];
+  const hit = q ? own.filter((a) => low(a).includes(low(q))) : [];
+  const list = [...hit, ...own.filter((a) => !hit.includes(a))].slice(0, 3);
+  return list.length ? `also called ${list.join(', ')}` : '';
 }
 
 // Up to two initials for the person pill: "Mara" -> "MA", "Ada Lovelace" -> "AL".
@@ -822,4 +844,4 @@ function wikiLink(lt, own, name, inTable) {
   return `[[${lt}${lt === shown ? '' : `${inTable ? '\\|' : '|'}${shown}`}]]`;
 }
 
-export { wikiLink, MIN_WIDTH, parseWidths, widthsText, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, MONTHS, dayText, chipText, dateMenu, datesFor };
+export { wikiLink, MIN_WIDTH, parseWidths, widthsText, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, aliasHint, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };

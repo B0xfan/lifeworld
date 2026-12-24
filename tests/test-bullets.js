@@ -5,6 +5,7 @@
 const assert = require('assert');
 const { fromSrc } = require('./lib/paths');
 const L = fromSrc('bullets/logic');
+const { parseDayWord } = fromSrc('core/quickadd');
 
 // The rules below are checked against Person and Decision only (the first two starter types).
 const types = L.starterTypes().slice(0, 2);
@@ -253,7 +254,8 @@ assert.deepStrictEqual(dt('to'), ['Today|2026-12-22', 'Tomorrow|2026-12-23']);
 assert.deepStrictEqual(dt('t'), [], 'one letter: no dates (it is still a name being typed)');
 assert.deepStrictEqual(dt('fri'), ['Friday|2026-12-25', 'Next Friday|2027-01-01'], 'mockup step 3');
 assert.deepStrictEqual(dt('next fri'), ['Next Friday|2027-01-01']);
-assert.deepStrictEqual(dt('tue'), ['Tuesday|2026-12-29', 'Next Tuesday|2027-01-05'], 'a weekday named today is next week, never today');
+assert.deepStrictEqual(dt('tue'), ['Tuesday|2026-12-29'], 'a weekday named today is next week, never today; "next" adds no second week (as quick add)');
+assert.deepStrictEqual(dt('next tue'), ['Next Tuesday|2026-12-29']);
 assert.deepStrictEqual(dt('wed'), ['Wednesday|2026-12-23', 'Next Wednesday|2026-12-30'], 'tomorrow by its weekday name');
 assert.deepStrictEqual(dt('dec 30'), ['Wed, Dec 30|2026-12-30']);
 assert.deepStrictEqual(dt('30 dec'), ['Wed, Dec 30|2026-12-30']);
@@ -276,16 +278,29 @@ assert.deepStrictEqual(dt('mayor 3'), [], 'review r2: only a word that starts li
 assert.deepStrictEqual(dt('this friday').map((r) => r.split('|')[1]), ['2026-12-25'], 'review r2: quick add words other than months still work');
 assert.deepStrictEqual(dt('sept 3').map((r) => r.split('|')[1]), ['2027-09-03']);
 // Typed dates (owner, 2026-12-23): a month alone offers its 1st; a date may carry its year.
-assert.deepStrictEqual(dt('feb'), ['Mon, Feb 1, 2027|2027-02-01'], 'a month alone: its 1st');
-assert.deepStrictEqual(dt('febr'), ['Mon, Feb 1, 2027|2027-02-01']);
+// Month chip (owner, 2026-12-24): a month alone is that month, saved as YYYY-MM; this month counts, a past one is next year's.
+assert.deepStrictEqual(L.datesFor('february', T).map((r) => `${r.name}|${r.day}|${r.right}`), ['February|2027-02|2027'], 'a month alone: the month, its year beside it');
+assert.deepStrictEqual(dt('feb'), ['February|2027-02']);
+assert.deepStrictEqual(dt('febr'), ['February|2027-02']);
 assert.deepStrictEqual(dt('ma'), [], 'two letters: still a name being typed');
-assert.deepStrictEqual(dt('dec'), [], 'this month: its 1st is past, so the day must be typed');
+assert.deepStrictEqual(dt('dec'), ['December|2026-12'], 'this month counts');
+assert.deepStrictEqual(dt('ju'), [], 'two letters');
+assert.deepStrictEqual(dt('jun'), ['June|2027-06']);
+assert.deepStrictEqual(dt('feb 2027'), ['February|2027-02'], 'a month with its year');
+assert.deepStrictEqual(dt('november 2026'), ['November|2026-11'], 'a year given is kept, even for a month just past');
+assert.deepStrictEqual(dt('mayor'), [], 'a word that only starts like a month is no month');
+assert.deepStrictEqual(['2027-02', '2026-12'].map((m) => L.chipText(m, T)), ['February 2027', 'December 2026'], 'a month chip says the month and year');
+assert.strictEqual(L.dayText('2027-02', T, true), 'Feb 2027', 'a table cell shows a month short');
+assert.deepStrictEqual(['2027-02', '2026-1', '2026-13', '2026-12-01', 'Feb 2027'].map(L.monthOf), ['2027-02', null, null, null, null], 'only a YYYY-MM link is a month');
+// Review finding (date-shortcut): "next thursday" on a Thursday is the same day as quick add reads it, a week away.
+const thu = '2026-12-24';
+assert.deepStrictEqual(L.datesFor('next thu', thu).map((r) => r.day), [parseDayWord('next thursday', thu)], 'next thursday agrees with quick add');
+assert.deepStrictEqual(L.datesFor('next thu', thu).map((r) => r.day), ['2026-12-31']);
 assert.deepStrictEqual(['feb 1 2027', 'feb 1, 2027', '1 feb 2027', '2/1/27', '2/1/2027', 'february 1st 2027'].map((q) => dt(q).map((r) => r.split('|')[1])), Array(6).fill(['2027-02-01']), 'a date with its year');
 assert.deepStrictEqual(dt('dec 21 2026'), ['Mon, Dec 21|2026-12-21'], 'a year given is kept, even for a day just past');
 assert.deepStrictEqual(dt('feb 29 2028'), ['Tue, Feb 29, 2028|2028-02-29']);
 assert.deepStrictEqual(dt('feb 29 2027'), [], 'no such day');
 assert.deepStrictEqual(dt('marketing 2026'), [], 'a name that starts like a month is still no date');
-assert.deepStrictEqual(dt('feb 2027'), [], 'review: a year is not split into day and year (no Feb 20, 2027)');
 assert.deepStrictEqual(dt('dec 202').map((r) => r.split('|')[1]), [], 'review: half a year is no 2002 date');
 // Review: a link with its folder and the short link are one note.
 assert.strictEqual(L.addLink('[[People/Ann]], [[Bob]]', '[[Ann]]'), '[[Bob]]', 'picking Ann again takes her off');
@@ -293,6 +308,9 @@ assert.strictEqual(L.addLink('[[People/Ann.md|Ann]]', '[[Ann]]'), '');
 assert.strictEqual(L.addLink('[[A/Ann]]', '[[B/Ann]]'), '[[A/Ann]], [[B/Ann]]', 'two notes called Ann in different folders stay two');
 assert.deepStrictEqual(L.pickLinks(['[[People/Ann]]', '[[Bob]]'], '[[Ann]]'), ['[[Bob]]']);
 assert.deepStrictEqual(['2026-12-22', '2026-12-23', '2026-12-21', '2026-12-30', '2027-03-04'].map((d) => L.chipText(d, T)), ['Today', 'Tomorrow', 'Yesterday', 'Wed, Dec 30', 'Thu, Mar 4, 2027'], 'criterion 6');
+assert.strictEqual(L.aliasHint('Tom Baker', ['Tom'], 'tom'), 'also called Tom', 'an alias shows even when the name matches too');
+assert.strictEqual(L.aliasHint('Ann Lee', ['Annie', 'A', 'Boss', 'Fourth'], 'bo'), 'also called Boss, Annie, A', 'the one typed first, at most three');
+assert.strictEqual(L.aliasHint('Ann', ['ann', ''], ''), '', 'no alias that is only the name again');
 console.log('date shortcut self-check: OK');
 
 // The table (bullet-table job): rows are bullets, columns are the type's fields. Sample rows as in the approved mockup.

@@ -2935,6 +2935,19 @@ class ProjectsPlugin extends Plugin {
     return { facts: { self: projects.has(file.path) ? file.path : null, fmPaths, linkPaths }, projects };
   }
 
+  // A task's project chosen outside Projects (a #task bullet's Project row): areas, then open projects, A to Z,
+  // and "No project" when it has one. Resolves the path, null for no project, undefined when closed.
+  /** @param {boolean} has @returns {Promise<string | null | undefined>} */
+  async pickProject(has) {
+    const n = this.engine.collectNotes();
+    /** @type {ProjectChoice[]} */
+    const items = [...n.areas.map((a) => ({ path: a.path, name: a.name, hint: 'Area' })), ...n.projects.filter(isOpenProject).sort((a, b) => a.name.localeCompare(b.name)).map((p) => ({ path: p.path, name: p.name, hint: '' }))];
+    if (has) items.push({ path: null, name: 'No project (Inbox)', hint: '' });
+    /** @type {ProjectChoice | null} */
+    const it = await new Promise((res) => new TextTaskProjectModal(this.app, items, 1, res).open());
+    return it ? it.path : undefined;
+  }
+
   // Resolves the project path, null for no project, or undefined when the box was cancelled.
   /** @param {TFile} file @param {number} count @returns {Promise<string | null | undefined>} */
   async textTaskPickProject(file, count) {
