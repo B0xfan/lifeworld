@@ -47,6 +47,8 @@ function suggestedTypes() {
     own('Place', 'green', ['location']),
   ];
 }
+// Suggested types that came after typed bullets first shipped: an existing setup gets each once, by itself (Bullets.addLater).
+const LATER = ['Place'];
 // The list with every suggested type it lacks added at the end; nothing already there changes (criterion 8).
 /** @param {BtType[]} types */
 function withSuggested(types) {
@@ -876,4 +878,4 @@ function wikiLink(lt, own, name, inTable) {
   return `[[${lt}${lt === shown ? '' : `${inTable ? '\\|' : '|'}${shown}`}]]`;
 }
 
-export { wikiLink, MIN_WIDTH, parseWidths, widthsText, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, aliasHint, withAliasRows, nameLike, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };
+export { LATER, wikiLink, MIN_WIDTH, parseWidths, widthsText, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, aliasHint, withAliasRows, nameLike, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };

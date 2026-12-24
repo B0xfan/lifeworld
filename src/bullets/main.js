@@ -78,8 +78,10 @@ class Bullets {
     this.lists = new Set();
     /** @type {number | null} */
     this.timer = null;
-    /** @type {{ raw: unknown, types: BtType[] } | null} */
+    /** @type {{ raw: unknown, later: unknown, folders: Record<string, string>, types: BtType[] } | null} */
     this.typesCache = null;
+    /** Folders found for the later suggested types (laterTypes). @type {Record<string, string>} */
+    this.laterFolders = {};
     /** Task notes just made, waiting for one redraw once Obsidian has read them. @type {Set<string>} */
     this.fresh = new Set();
   }
@@ -90,10 +92,47 @@ class Bullets {
   /** @returns {BtType[]} */
   types() {
     const raw = this.saved().types;
+    const later = this.saved().later;
     // Cleaned once per saved list: a save or a Sync change puts a new list in the store.
-    if (!this.typesCache || this.typesCache.raw !== raw) this.typesCache = { raw, types: L.cleanTypes(raw) };
+    if (!this.typesCache || this.typesCache.raw !== raw || this.typesCache.later !== later || this.typesCache.folders !== this.laterFolders) {
+      const own = L.cleanTypes(raw);
+      this.typesCache = { raw, later, folders: this.laterFolders, types: [...own, ...this.laterTypes(own)] };
+    }
     return this.typesCache.types;
   }
+  // Owner, 2026-12-24 ("There is no place or location in the dropdown"): a suggested type that came later (Place)
+  // shows in a set-up list without the settings button. Nothing is saved at start (so Sync never gets an old
+  // list back); the next save of the types keeps it, and marks it done so removing it keeps it removed.
+  /** @param {BtType[]} own @returns {BtType[]} */
+  laterTypes(own) {
+    const s = this.saved();
+    if (!Array.isArray(s.types)) return [];
+    const done = Array.isArray(s.later) ? s.later : [];
+    return L.withSuggested(own).slice(own.length).filter((t) => L.LATER.includes(t.name) && !done.includes(t.name))
+      .map((t) => ({ ...t, folder: this.laterFolders[t.name] || '' }));
+  }
+  // Its folder: the one folder that holds at least three notes with its property (type: place) and nearly all of
+  // them; else none, so its first use asks. Open notes are drawn again when it changes.
+  findLaterFolders() {
+    const own = L.cleanTypes(this.saved().types);
+    const notes = this.app.vault.getMarkdownFiles().map((x) => ({ path: x.path, fm: this.app.metadataCache.getFileCache(x)?.frontmatter }));
+    /** @type {Record<string, string>} */
+    const found = {};
+    for (const t of L.suggestedTypes().filter((x) => L.LATER.includes(x.name))) {
+      const props = Object.entries(t.props || {});
+      const with_ = notes.filter((x) => x.fm && props.every(([k, v]) => low(String((x.fm && x.fm[k]) || '')) === low(v)));
+      /** @type {Map<string, number>} */
+      const dirs = new Map();
+      for (const x of with_) { const d = x.path.slice(0, Math.max(0, x.path.lastIndexOf('/'))); if (d) dirs.set(d, (dirs.get(d) || 0) + 1); }
+      const [f, n] = [...dirs].sort((a, b) => b[1] - a[1])[0] || ['', 0];
+      if (f && n >= 3 && n * 4 >= with_.length * 3 && !L.folderOwner(own, f, t.name)) found[t.name] = f;
+    }
+    if (JSON.stringify(found) === JSON.stringify(this.laterFolders)) return;
+    this.laterFolders = found;
+    this.refreshSoon();
+  }
+  /** @param {string} name */
+  savedHas(name) { const raw = /** @type {unknown} */ (this.saved().types); return Array.isArray(raw) && raw.some((/** @type {unknown} */ x) => typeof x === 'object' && x !== null && /** @type {{ name?: unknown }} */ (x).name === name); }
   // The whole feature's switch (owner request, 2026-11-11): off until turned on, so LifeWorld works as before.
   on() { return this.saved().on === true; }
   outlineOn() { return this.saved().outline !== false; }
@@ -108,7 +147,12 @@ class Bullets {
     if ('on' in patch) for (const l of this.app.workspace.getLeavesOfType('markdown')) /** @type {{ previewMode?: { rerender: (full: boolean) => void } }} */ (/** @type {unknown} */ (l.view)).previewMode?.rerender(true);
   }
   /** @param {BtType[]} types */
-  saveTypes(types) { return this.save({ types: L.cleanTypes(types) }); }
+  saveTypes(types) {
+    // A later type that was shown (saved or not) is done: one removed now stays removed.
+    const done = Array.isArray(this.saved().later) ? this.saved().later : [];
+    const shown = this.types().filter((t) => L.LATER.includes(t.name)).map((t) => t.name);
+    return this.save({ types: L.cleanTypes(types), later: [...new Set([...done, ...shown])] });
+  }
   applyOutline() { document.body.toggleClass('lw-outline', this.on() && this.outlineOn()); }
 
   // The type whose own notes live in this note's folder and carry its starting properties (criterion 10a), or null.
@@ -223,6 +267,10 @@ class Bullets {
     const menu = new TagSuggest(this);
     p.registerEditorSuggest(menu);
     p.registerEditorSuggest(new AtSuggest(this));
+    // The folder a later suggested type (Place) shows with: at start, then each time Obsidian has read the notes'
+    // properties until one is found (an in-memory pass over the notes, no file reads).
+    this.app.workspace.onLayoutReady(() => this.findLaterFolders());
+    p.registerEvent(this.app.metadataCache.on('resolved', () => { if (!Object.keys(this.laterFolders).length) this.findLaterFolders(); }));
     // Obsidian's own tag box answers # first; the # menu goes ahead of it on a bullet's end (it answers nothing elsewhere).
     const list = this.app.workspace.editorSuggest && this.app.workspace.editorSuggest.suggests;
     if (Array.isArray(list) && list.includes(menu)) { list.splice(list.indexOf(menu), 1); list.unshift(menu); }
@@ -506,6 +554,8 @@ class Bullets {
     if (typeof t === 'string' || !t.folder) return;
     const saved = this.types().find((x) => x.name === t.name);
     if (saved && !saved.folder) this.setFolder(saved, t.folder).catch((e) => console.error('[LifeWorld] folder', e));
+    // A later type shown but not saved yet (Place) is saved, with its folder, the first time it is used.
+    else if (saved && L.LATER.includes(saved.name) && !this.savedHas(saved.name)) this.saveTypes(this.types()).catch((e) => console.error('[LifeWorld] folder', e));
   }
   // Saves the folder a type's notes go in, chosen or found (criterion 14), and says so once.
   /** @param {BtType} type @param {string} folder @returns {Promise<BtType>} */
@@ -1138,7 +1188,7 @@ class Bullets {
         render: (s) => s.addToggle((t) => t.setValue(this.outlineOn()).onChange((v) => { this.save({ outline: v }).catch((e) => console.error('[LifeWorld] outline switch', e)); })) },
     ];
     const sw = /** @type {Row} */ ({ name: 'Typed bullets', desc: 'Give lines a type with # (task, Person, Meeting and your own), link notes with @, and show live lists. Off: LifeWorld leaves your bullets as they are.',
-      render: (s) => s.addToggle((t) => t.setValue(this.on()).onChange((v) => { this.save(v && this.saved().on === undefined && !Array.isArray(this.saved().types) ? { on: v, types: L.cleanTypes(this.firstTypes()) } : { on: v }).then(() => redraw(), (e) => console.error('[LifeWorld] typed bullets switch', e)); })) });
+      render: (s) => s.addToggle((t) => t.setValue(this.on()).onChange((v) => { this.save(v && this.saved().on === undefined && !Array.isArray(this.saved().types) ? { on: v, types: L.cleanTypes(this.firstTypes()), later: L.LATER } : { on: v }).then(() => redraw(), (e) => console.error('[LifeWorld] typed bullets switch', e)); })) });
     return { type: 'group', heading: 'Bullet types', items: this.on() ? [
       sw,
       { name: 'Bullet types', searchable: false, desc: 'Type # at the end of a line to give it one of these types. Its fields appear under it. Types kept in their own folder are also in the @ menu.' },
