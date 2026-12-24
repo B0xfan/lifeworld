@@ -726,6 +726,16 @@ function titleChange(lines, i, words) {
   const l = listLine(lines[i]); const t = tagAtEnd(lines[i]);
   return l && t ? { from: { line: i, ch: l.textAt }, to: { line: i, ch: t.at }, text: words ? `${words} ` : '' } : null;
 }
+// A row taken out (Delete row): its bullet and every line indented under it, as rowsIn counts them.
+/** @param {string[]} lines @param {number} i @returns {Change} */
+function rowDelete(lines, i) {
+  let end = i + 1;
+  while (end < lines.length && lines[end].trim() && depthOf(lines[end]) > depthOf(lines[i])) end++;
+  if (end < lines.length) return { from: { line: i, ch: 0 }, to: { line: end, ch: 0 }, text: '' };
+  // The note's last lines: the line break before them goes too.
+  const from = i > 0 ? { line: i - 1, ch: lines[i - 1].length } : { line: 0, ch: 0 };
+  return { from, to: { line: end - 1, ch: lines[end - 1].length }, text: '' };
+}
 // A field's value on its own line under the bullet; a field with no line yet gets one after the others.
 /** @param {string[]} lines @param {number} i @param {string} name @param {(old: string) => string} to @returns {Change} */
 function fieldChange(lines, i, name, to) {
@@ -892,4 +902,4 @@ function wikiLink(lt, own, name, inTable) {
   return `[[${lt}${lt === shown ? '' : `${inTable ? '\\|' : '|'}${shown}`}]]`;
 }
 
-export { LATER, tableTypeName, wikiLink, MIN_WIDTH, parseWidths, widthsText, colKey, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, aliasHint, withAliasRows, nameLike, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };
+export { LATER, tableTypeName, wikiLink, MIN_WIDTH, parseWidths, widthsText, colKey, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, rowDelete, whereValues, initials, aliasHint, withAliasRows, nameLike, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };

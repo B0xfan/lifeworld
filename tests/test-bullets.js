@@ -488,4 +488,10 @@ assert.deepStrictEqual(rowsOf(apply('```js\nx', onlyOpen.change)).map((x) => x.l
 // 11: where on a Number field compares numbers.
 const num = (cellValue, value, not = false) => L.rowMatches({ text: '', note: '', fields: { impressions: cellValue } }, [{ field: 'Impressions', not, value }], post.fields);
 assert.deepStrictEqual([num('1240', '1,240'), num('1,240.0', '1240'), num('', '0'), num('about 500', '500'), num('5', '6', true), num('', 'empty'), num('about 500', 'about 500')], [true, true, false, false, true, true, true]);
+// Delete row: the bullet and every line under it go; in the middle, at the end, and as the only lines.
+const delRow = (s, i) => apply(s, L.rowDelete(s.split('\n'), i));
+assert.strictEqual(delRow('a\n- Cart #Gear\n\t- Price:: 4\n\t\t- note\n- Kayak #Gear\nend', 1), 'a\n- Kayak #Gear\nend');
+assert.strictEqual(delRow('a\n- Cart #Gear\n\t- Price:: 4', 1), 'a');
+assert.strictEqual(delRow('- Cart #Gear\n\t- Price:: 4', 0), '');
+assert.strictEqual(delRow('- Cart #Gear\n\n- Kayak #Gear', 0), '\n- Kayak #Gear');
 console.log('bullet table self-check: OK');

@@ -94,6 +94,11 @@ li.lw-bt-fieldli > .list-bullet { visibility: hidden; }
 .lw-bt-first { font-weight: var(--font-medium); }
 .lw-bt-list .lw-bt-scroll .lw-bt-table td.has-open:not(.is-editing) { position: relative; padding-right: 36px; }
 .lw-bt-open { position: absolute; top: 4px; right: 4px; padding: 4px; --icon-size: 16px; }
+/* A row's Delete button sits in its empty end cell, seen when the row is pointed at or has the keyboard; always on a phone. */
+.lw-bt-list .lw-bt-scroll .lw-bt-table td.lw-bt-end { padding-top: 0; padding-bottom: 0; vertical-align: middle; cursor: default; }
+.lw-bt-del { display: inline-flex; padding: 4px; --icon-size: 16px; opacity: 0; }
+.lw-bt-list-row:is(:hover, :focus-within) .lw-bt-del, .is-mobile .lw-bt-del { opacity: 1; }
+.lw-bt-del:hover { color: var(--text-error); }
 .lw-bt-th { display: inline-flex; align-items: center; gap: 6px; }
 /* A header's right edge drags its column wider or narrower. */
 .lw-bt-list .lw-bt-scroll .lw-bt-table th { position: relative; }

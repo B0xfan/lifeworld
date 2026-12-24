@@ -1974,7 +1974,10 @@ class LiveList extends MarkdownRenderChild {
       // A phone has no Cmd+click: a button opens the row's note.
       if (Platform.isMobile) { td.addClass('has-open'); const b = td.createSpan({ cls: 'clickable-icon lw-bt-open', attr: { role: 'button', 'aria-label': `Open ${r.note}` } }); setIcon(b, 'arrow-up-right'); press(b, () => this.openRow(r)); }
       fields.forEach((fd, i) => this.drawCell(tr, r, q.type, fd, i));
-      tr.createEl('td');
+      // The row's empty end cell holds its Delete button, seen when the row is pointed at (always on a phone).
+      const del = tr.createEl('td', { cls: 'lw-bt-end' }).createSpan({ cls: 'clickable-icon lw-bt-del', attr: { role: 'button', 'aria-label': `Delete ${words || 'this row'}`, 'data-cell': `${cellKey(r, 0)}:delete` } });
+      setIcon(del, 'trash-2');
+      press(del, () => this.deleteRow(r, q.type));
     }
     if (isNote(this.sourcePath)) this.drawNew(body, q);
     this.drawTotals(table, q, rows);
@@ -2205,6 +2208,17 @@ class LiveList extends MarkdownRenderChild {
     if (!(await confirmAction(this.b.app, 'Delete table', `Delete ${name}? Its rows stay in your notes as bullets with their fields.`, 'Delete'))) return;
     const info = this.ctx.getSectionInfo(this.containerEl);
     if (!(await this.b.editNote(this.sourcePath, (lines) => L.blockChange(lines, this.src, info ? info.lineStart : -1, info ? info.lineEnd : -1, null)))) new Notice("The table's own lines were not found in this note, or another table there reads the same, so nothing was changed.");
+  }
+  // The bullet and the lines under it go from its note; a note it links stays. Cmd+Z in the table brings it back.
+  /** @param {TableRow} r @param {BtType} type */
+  async deleteRow(r, type) {
+    await r.pending;
+    const words = L.plain(r.text);
+    const more = r.under.split('\n').filter((l) => l.trim() && !L.fieldLine(l)).length;
+    const text = `Delete ${words ? `the ${words} row` : 'this row'}? Its bullet${more ? ` and the ${more} other line${more === 1 ? '' : 's'} under it` : ''} will be taken out of ${r.note}.${r.dest ? ` The ${r.dest.basename} note itself stays.` : ''}`;
+    if (!(await confirmAction(this.b.app, 'Delete row', text, 'Delete'))) return;
+    const ok = await this.edit(r.path, type, (lines) => { const at = L.findRow(L.rowsIn(lines.join('\n'), type), r); return at && L.rowDelete(lines, at.line); });
+    if (ok) this.drawSoon(0); else new Notice(`The row's bullet changed in ${r.note} since the table was drawn, so nothing was deleted.`);
   }
   // The field goes from the type, so from every table of it; values already written stay in the notes.
   /** @param {import('./logic').BtQuery} q @param {string} name */
