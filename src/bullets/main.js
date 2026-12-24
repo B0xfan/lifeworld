@@ -936,7 +936,9 @@ class Bullets {
         const s = createSpan({ cls: `cm-fold-indicator lw-bt-fold${this.folded ? ' is-collapsed' : ''}` });
         const d = s.createDiv({ cls: 'collapse-indicator collapse-icon', attr: { role: 'button', 'aria-label': this.folded ? 'Show details' : 'Hide details', 'aria-expanded': String(!this.folded) } });
         setIcon(d, 'right-triangle');
-        d.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); toggleRows(this.path); });
+        // On click, not mousedown: Outliner's drag takes every mousedown on a .cm-fold-indicator before it reaches here.
+        d.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+        d.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); toggleRows(this.path); });
         return s;
       }
       ignoreEvent() { return true; }
