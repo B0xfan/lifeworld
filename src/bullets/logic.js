@@ -43,13 +43,17 @@ function suggestedTypes() {
       fields: [{ name: 'People', kind: 'link', to: 'Person' }, { name: 'Kind', kind: 'choice', options: ['reflection', 'win', 'lesson', 'idea'] }] },
     own('Project', 'yellow'), own('Goal', 'red'), own('Habit', 'green'), own('Topic', 'blue'),
     own('Video', 'pink', ['movie']), own('Source', 'orange'), own('Company', 'blue'),
+    // Owner, 2026-12-24: "Can we add a location too?"; Place, so notes with type: place give its folder.
+    own('Place', 'green', ['location']),
   ];
 }
 // The list with every suggested type it lacks added at the end; nothing already there changes (criterion 8).
 /** @param {BtType[]} types */
 function withSuggested(types) {
   const out = types.slice();
-  for (const t of suggestedTypes()) if (!typeFor(out, t.name)) out.push(t);
+  // A type of yours called one of its other names (Location, Movie) counts as having it; one that only has it
+  // as an other name of its own does not.
+  for (const t of suggestedTypes()) if (!typeFor(out, t.name) && !out.some((x) => t.aliases.some((a) => low(a) === low(x.name)))) out.push(t);
   return out;
 }
 
@@ -61,7 +65,7 @@ const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 // Each built-in choice has its own icon (Meeting is not Date's calendar); a type without one gets a bookmark, not Note's page.
 const ICONS = /** @type {Record<string, string>} */ ({ task: 'check-square', person: 'user', meeting: 'users', journal: 'pen-line', project: 'folder', decision: 'scale',
   goal: 'target', habit: 'repeat', topic: 'hash', video: 'film', movie: 'film', source: 'book-open', company: 'building-2', note: 'file-text', file: 'paperclip',
-  keyelement: 'gem', pricing: 'dollar-sign', price: 'dollar-sign' });
+  keyelement: 'gem', pricing: 'dollar-sign', price: 'dollar-sign', place: 'map-pin', location: 'map-pin' });
 /** @param {BtType | 'task' | 'note' | 'file'} t */
 function iconOf(t) {
   const names = typeof t === 'string' ? [t] : [t.name, ...t.aliases];

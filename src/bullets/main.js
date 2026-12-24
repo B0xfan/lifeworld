@@ -1130,7 +1130,7 @@ class Bullets {
           redraw();
         })) })),
       { name: 'Add a type', render: (s) => s.addButton((b) => b.setButtonText('Add a type').onClick(() => new TypeModal(this, { onDone: () => redraw() }).open())) },
-      { name: 'Suggested types', desc: 'Adds Meeting and Journal (fields in the note), and Project, Goal, Habit, Topic, Video, Source and Company, each with its own folder. Types you already have stay as they are.',
+      { name: 'Suggested types', desc: 'Adds Meeting and Journal (fields in the note), and Project, Goal, Habit, Topic, Video, Source, Company and Place (also called Location), each with its own folder. Types you already have stay as they are.',
         render: (s) => s.addButton((b) => b.setButtonText('Add the suggested types').onClick(() => {
           this.addSuggested().then((names) => { new Notice(names ? `Added ${names}.` : 'You already have every suggested type.'); redraw(); }, (e) => console.error('[LifeWorld] suggested types', e));
         })) },
@@ -1277,7 +1277,8 @@ class AtSuggest extends EditorSuggest {
     }
     // "@": the type list. "@pa": types starting with it, then the notes of every listed type (criterion 5).
     /** @type {AtChoice[]} */
-    const types = listed.filter((x) => low(shownName(x)).startsWith(low(q))).map((type) => ({ kind: 'type', type }));
+    // By its other names too: "@loc" offers Place (also called Location).
+    const types = listed.filter((x) => [shownName(x), ...(typeof x === 'string' ? [] : x.aliases)].some((n) => low(n).startsWith(low(q)))).map((type) => ({ kind: 'type', type }));
     if (!q) return types;
     const own = /** @type {BtType[]} */ (listed.filter((x) => typeof x !== 'string'));
     const found = L.peopleFor(own.flatMap((x) => { const ft = this.withFolder(x, ctx); return ft ? this.b.notesIn(ft) : []; }), q);

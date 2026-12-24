@@ -12,7 +12,7 @@ const types = L.starterTypes().slice(0, 2);
 const person = types[0]; const decision = types[1];
 
 // Criterion 1: starter types (at-menu-types criterion 8 adds the suggested ones); a saved list is cleaned, never holds "task", names unique.
-assert.deepStrictEqual(L.starterTypes().map((t) => t.name), ['Person', 'Decision', 'Meeting', 'Journal', 'Project', 'Goal', 'Habit', 'Topic', 'Video', 'Source', 'Company']);
+assert.deepStrictEqual(L.starterTypes().map((t) => t.name), ['Person', 'Decision', 'Meeting', 'Journal', 'Project', 'Goal', 'Habit', 'Topic', 'Video', 'Source', 'Company', 'Place']);
 assert.strictEqual(person.where, 'folder');
 assert.deepStrictEqual(person.props, { type: 'person' });
 const cleaned = L.cleanTypes([{ name: 'task' }, { name: '#Place', color: 'nope', aliases: ['beach', 'Place', 'task'], fields: [{ name: 'Town', kind: 'odd' }, { name: 'bad::name' }] }, { name: 'place' }, null, { name: '12' }]);
@@ -143,13 +143,19 @@ assert.strictEqual(L.guessFolder({ ...person, props: { status: '' } }, [{ path: 
 const mine = L.cleanTypes([{ name: 'Goal', color: 'green', where: 'note' }, { name: 'Person', where: 'folder', folder: 'People', props: { type: 'person' } }]);
 const grown = L.withSuggested(mine);
 assert.deepStrictEqual(grown.slice(0, 2), mine, 'own types first and unchanged');
-assert.deepStrictEqual(grown.slice(2).map((t) => t.name), ['Meeting', 'Journal', 'Project', 'Habit', 'Topic', 'Video', 'Source', 'Company'], 'Goal already there: not added twice');
+assert.deepStrictEqual(grown.slice(2).map((t) => t.name), ['Meeting', 'Journal', 'Project', 'Habit', 'Topic', 'Video', 'Source', 'Company', 'Place'], 'Goal already there: not added twice');
 assert.deepStrictEqual(L.withSuggested(grown), grown, 'twice adds nothing');
 const meeting = L.typeFor(grown, 'meeting');
 assert.deepStrictEqual(meeting.fields, [{ name: 'People', kind: 'link', to: 'Person' }, { name: 'Project', kind: 'link', to: 'Project' }]);
 assert.deepStrictEqual(L.cleanTypes([meeting])[0], meeting, 'a link field keeps its "Link to" when saved and read back');
 assert.strictEqual(L.cleanTypes([{ name: 'X', fields: [{ name: 'A', kind: 'text', to: 'Person' }] }])[0].fields[0].to, undefined, 'only link fields keep "Link to"');
 assert.deepStrictEqual(L.typeFor(grown, 'video').aliases, ['movie']);
+// Place (owner, 2026-12-24): "@location/..." finds it too, and notes with type: place give its folder.
+assert.strictEqual(L.typeFor(grown, 'location').name, 'Place');
+assert.strictEqual(L.iconOf(L.typeFor(grown, 'place')), 'map-pin');
+assert.strictEqual(L.guessFolder(L.typeFor(grown, 'place'), [{ path: 'Life/Guide/Cafe.md', fm: { type: 'place' } }, { path: 'Life/Guide/Beach.md', fm: { type: 'place' } }, { path: 'Places/x.md' }]), 'Life/Guide');
+assert.strictEqual(L.withSuggested([...mine, { name: 'Location', color: 'green', aliases: [], fields: [], where: 'note' }]).some((t) => t.name === 'Place'), false, 'your own Location type counts as Place');
+assert.strictEqual(L.withSuggested([...mine, { name: 'Trip', color: 'green', aliases: ['location'], fields: [], where: 'note' }]).some((t) => t.name === 'Place'), true, 'review: a type that is only also called location does not');
 // Icons from the name or another name, a bookmark otherwise (not Note's page).
 assert.deepStrictEqual([L.iconOf('task'), L.iconOf('note'), L.iconOf('file'), L.iconOf(L.typeFor(grown, 'company')), L.iconOf({ name: 'Key-Element', aliases: [] }), L.iconOf({ name: 'Beach', aliases: ['movie'] }), L.iconOf({ name: 'Beach', aliases: [] })],
   ['check-square', 'file-text', 'paperclip', 'building-2', 'gem', 'film', 'bookmark']);
