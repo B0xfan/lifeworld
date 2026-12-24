@@ -49,6 +49,8 @@ a.tag.lw-bt-tag { border: 0; padding: 1px 8px; color: var(--lw-bt-c); background
 ul > li.lw-bt-li { list-style: none; }
 /* Folded, the dot comes back with its ring, the only sign of the hidden lines. */
 .lw-bt-line .is-collapsed ~ .cm-formatting-list .list-bullet, li.lw-bt-li.is-collapsed > .list-bullet { visibility: visible; }
+/* A task's folded details arrow stays visible without hovering, so the hidden rows can be found again. */
+.lw-bt-fold.is-collapsed .collapse-indicator { opacity: 1; }
 /* Field rows: the name small and muted on the left, the value on the right. */
 .lw-bt-rows { display: grid; gap: 1px; margin: 2px 0 6px var(--size-4-2); }
 .lw-bt-rows.is-folded { display: none; }
