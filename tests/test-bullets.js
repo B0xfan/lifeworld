@@ -308,8 +308,28 @@ assert.strictEqual(L.addLink('[[People/Ann.md|Ann]]', '[[Ann]]'), '');
 assert.strictEqual(L.addLink('[[A/Ann]]', '[[B/Ann]]'), '[[A/Ann]], [[B/Ann]]', 'two notes called Ann in different folders stay two');
 assert.deepStrictEqual(L.pickLinks(['[[People/Ann]]', '[[Bob]]'], '[[Ann]]'), ['[[Bob]]']);
 assert.deepStrictEqual(['2026-12-22', '2026-12-23', '2026-12-21', '2026-12-30', '2027-03-04'].map((d) => L.chipText(d, T)), ['Today', 'Tomorrow', 'Yesterday', 'Wed, Dec 30', 'Thu, Mar 4, 2027'], 'criterion 6');
-assert.strictEqual(L.aliasHint('Tom Baker', ['Tom'], 'tom'), 'also called Tom', 'an alias shows even when the name matches too');
-assert.strictEqual(L.aliasHint('Ann Lee', ['Annie', 'A', 'Boss', 'Fourth'], 'bo'), 'also called Boss, Annie, A', 'the one typed first, at most three');
+// An other name that matches what was typed gets its own row, which links the same note showing that name.
+const tom = { name: 'Tom Baker', aliases: ['Tom', 'Tommy', 'tom baker'] };
+assert.deepStrictEqual(L.withAliasRows([tom], 'tom').map((r) => r.alias || r.name), ['Tom Baker', 'Tom', 'Tommy'], 'the full name and each alias typed can be picked');
+assert.deepStrictEqual(L.withAliasRows([tom], 'bak').map((r) => r.alias || r.name), ['Tom Baker'], 'an alias not typed gets no row');
+assert.deepStrictEqual(L.withAliasRows([tom], '').map((r) => r.alias || r.name), ['Tom Baker'], 'nothing typed: no alias rows');
+assert.strictEqual(L.withAliasRows([tom], 'tommy')[1].name, 'Tom Baker', 'the alias row is the same note');
+assert.strictEqual(L.aliasHint('Tom Baker', ['Tom'], L.withAliasRows([tom], 'tom')[0].rowed), '', 'an alias with its own row is not repeated as a hint');
+// Review: alias rows only take places left under the limit, so no matching note drops out.
+const toms = 'ABCDEFGHIJKLMNOPQRST'.split('').map((c) => ({ name: `Tom ${c}`, aliases: ['Tommy', 'Tomas'] }));
+const capped = L.withAliasRows(toms, 'tom', 29);
+assert.strictEqual(capped.filter((r) => !r.alias).length, 20, 'all 20 people stay');
+assert.strictEqual(capped.length, 29, 'alias rows fill only the 9 places left');
+assert.deepStrictEqual(L.withAliasRows(toms, 'tom', 20)[19].rowed, [], 'review 2: a full menu gives no alias row');
+assert.strictEqual(L.aliasHint('Tom T', ['Tommy', 'Tomas'], L.withAliasRows(toms, 'tom', 20)[19].rowed), 'also called Tommy, Tomas', 'so the note still tells its aliases');
+// Review: an alias with | or brackets does not break the link or a table cell; an alias link is found by the note's name.
+assert.strictEqual(L.wikiLink('Ann', 'Ann', 'A|B', true), '[[Ann\\|A B]]');
+assert.strictEqual(L.wikiLink('Ann', 'Ann', 'Boss [x]'), '[[Ann|Boss x]]');
+assert.ok(L.rowMatches({ text: '', note: '', fields: { 'decided by': '[[People/Tom Baker|Tom]]' } }, [{ field: 'Decided by', value: 'Tom Baker' }]), 'a filter by the note name finds an alias link');
+assert.ok(L.rowMatches({ text: '', note: '', fields: { 'decided by': '[[People/Tom Baker|Tom]]' } }, [{ field: 'Decided by', value: 'Tom' }]), 'and by the words shown');
+assert.ok(L.rowMatches({ text: '', note: '', fields: { 'decided by': '[[People/Tom Baker\\|Tom]]' } }, [{ field: 'Decided by', value: 'Tom Baker' }]), 'in a table cell too');
+assert.strictEqual(L.aliasHint('Tom Baker', ['Tom'], L.withAliasRows([tom], 'bak')[0].rowed), 'also called Tom', 'an alias without a row still shows as a hint');
+assert.strictEqual(L.aliasHint('Ann Lee', ['Annie', 'A', 'Boss', 'Fourth']), 'also called Annie, A, Boss', 'at most three');
 assert.strictEqual(L.aliasHint('Ann', ['ann', ''], ''), '', 'no alias that is only the name again');
 console.log('date shortcut self-check: OK');
 

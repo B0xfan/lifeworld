@@ -264,14 +264,15 @@ function atQuery(query) {
   return i < 0 ? { type: null, q: query } : { type: query.slice(0, i), q: query.slice(i + 1) };
 }
 
+// A word of `n` starts with `q` (lower case): "plan the" is in "Plan the garden".
+/** @param {string} n @param {string} q */
+const wordStarts = (n, q) => { const s = low(n); return s.startsWith(q) || [...s.matchAll(/[\s.-]+/g)].some((m) => s.startsWith(q, m.index + m[0].length)); };
 // People for "@query" (criterion 12): name or alias has a word starting with it, names that start with it first.
 /** @template {{ name: string, aliases: string[] }} P @param {P[]} people @param {string} typed @returns {P[]} */
 function peopleFor(people, typed) {
   // Not trimmed: "mara " finds "Mara Lopez" but not "Mara", so a space after a whole name closes the @ menu.
   const q = String(typed || '').toLowerCase();
-  // From the start of any word, so "plan the" finds "Plan the garden".
-  const hit = (/** @type {string} */ n) => { const s = low(n); return s.startsWith(q) || [...s.matchAll(/[\s.-]+/g)].some((m) => s.startsWith(q, m.index + m[0].length)); };
-  const out = people.filter((p) => !q || [p.name, ...p.aliases].some(hit));
+  const out = people.filter((p) => !q || [p.name, ...p.aliases].some((n) => wordStarts(n, q)));
   const rank = (/** @type {P} */ p) => (low(p.name).startsWith(q) ? 0 : 1);
   return out.sort((x, y) => rank(x) - rank(y) || x.name.localeCompare(y.name));
 }
@@ -555,15 +556,16 @@ function rowMatches(row, where, fields = []) {
     const k = low(w.field);
     const v = low(plain(rowValue(row, k)));
     const n = fields.some((f) => f.kind === 'number' && low(f.name) === k) ? parseNumber(w.value) : null;
-    const hit = low(w.value) === 'empty' ? v === '' : n !== null ? parseNumber(v) === n : v === low(plain(w.value));
+    // [[Tom Baker|Tom]] is Tom Baker too, so a filter by the note's name finds a link that shows an alias.
+    const hit = low(w.value) === 'empty' ? v === '' : n !== null ? parseNumber(v) === n : [v, low(plain(rowValue(row, k), true))].includes(low(plain(w.value)));
     return w.not ? !hit : hit;
   });
 }
 
 // A value as shown: [[Note|Alias]] -> Alias, [[Folder/Note]] -> Note.
-/** @param {string} v */
-function plain(v) {
-  return String(v || '').replace(/\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_, /** @type {string} */ p, /** @type {string | undefined} */ a) => a || String(p.split('/').pop()));
+/** @param {string} v @param {boolean} [target] the note's name even when the link shows other words */
+function plain(v, target) {
+  return String(v || '').replace(/\[\[([^\]|]*?)(?:\|([^\]]*))?\]\]/g, (_, /** @type {string} */ p, /** @type {string | undefined} */ a) => (!target && a) || String(p.replace(/\\$/, '').split('/').pop()));
 }
 
 // key: a value as it sorts (a number column gives numbers, a date column days). Numbers first, then text, empty values last either way.
@@ -818,12 +820,24 @@ function datesFor(typed, today) {
   return out;
 }
 
-// A note's other names in the @ menu (owner, 2026-12-24): "also called Tom, Tommy", the one typed first, at most three.
+// A note's other names (aliases), none twice and none that is only its name again.
+/** @param {string} name @param {string[]} aliases */
+const otherNames = (name, aliases) => [...new Set(aliases.filter((a) => a && low(a) !== low(name)))];
+// Which of a note's other names match what follows the @: each gets a row of its own (owner, 2026-12-24).
 /** @param {string} name @param {string[]} aliases @param {string} q */
-function aliasHint(name, aliases, q) {
-  const own = [...new Set(aliases.filter((a) => a && low(a) !== low(name)))];
-  const hit = q ? own.filter((a) => low(a).includes(low(q))) : [];
-  const list = [...hit, ...own.filter((a) => !hit.includes(a))].slice(0, 3);
+const aliasesTyped = (name, aliases, q) => { const t = low(q.trim()); return t ? otherNames(name, aliases).filter((a) => wordStarts(a, t)) : []; };
+// The @ menu's rows: each note, then a row for each other name typed, which links the note showing that name.
+// Other names only take the places left under `limit`, so they never push a matching note out of the menu.
+// rowed: the other names that got a row, which the note's own row then leaves out of its hint.
+/** @template {{ name: string, aliases: string[] }} P @param {P[]} rows @param {string} q @param {number} [limit] @returns {(P & { alias?: string, rowed?: string[] })[]} */
+const withAliasRows = (rows, q, limit = Infinity) => {
+  let room = limit - rows.length;
+  return rows.flatMap((r) => { const more = aliasesTyped(r.name, r.aliases, q).slice(0, Math.max(room, 0)); room -= more.length; return [{ ...r, rowed: more }, ...more.map((alias) => ({ ...r, alias }))]; });
+};
+// The note's row tells its other names that have no row of their own: "also called Tom, Tommy", at most three.
+/** @param {string} name @param {string[]} aliases @param {string[]} [rowed] */
+function aliasHint(name, aliases, rowed = []) {
+  const list = otherNames(name, aliases).filter((a) => !rowed.includes(a)).slice(0, 3);
   return list.length ? `also called ${list.join(', ')}` : '';
 }
 
@@ -840,8 +854,9 @@ function initials(name) {
 // shows "Acme"; in a Markdown table the | is written \| so it does not split the cell.
 /** @param {string} lt the link text Obsidian made @param {string} own @param {string} [name] @param {boolean} [inTable] */
 function wikiLink(lt, own, name, inTable) {
-  const shown = name && low(name) !== low(own) ? name : own;
+  const words = String(name || '').replace(/\s*[|[\]\r\n]+\s*/g, ' ').trim();
+  const shown = words && low(words) !== low(own) ? words : own;
   return `[[${lt}${lt === shown ? '' : `${inTable ? '\\|' : '|'}${shown}`}]]`;
 }
 
-export { wikiLink, MIN_WIDTH, parseWidths, widthsText, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, aliasHint, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };
+export { wikiLink, MIN_WIDTH, parseWidths, widthsText, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, aliasHint, withAliasRows, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };

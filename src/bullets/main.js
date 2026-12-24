@@ -541,13 +541,15 @@ class Bullets {
   findOwnNote(folder, name) {
     const n = low(name);
     const all = this.app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(`${folder}/`));
-    return all.find((f) => low(f.basename) === n) || all.find((f) => this.aliasesOf(f).some((x) => low(x.trim()) === n)) || null;
+    return all.find((f) => low(f.basename) === n) || all.find((f) => [...this.aliasesOf(f), ...this.aliasesOf(f, true)].some((x) => low(x) === n)) || null;
   }
-  /** @param {TFile} f @returns {string[]} */
-  aliasesOf(f) {
+  /** @param {TFile} f @param {boolean} [whole] a one-line value as written, not split at its commas @returns {string[]} */
+  aliasesOf(f, whole) {
     const fm = /** @type {Fm} */ ((this.app.metadataCache.getFileCache(f) || {}).frontmatter || {});
     const a = fm.aliases == null ? fm.alias : fm.aliases;
-    return (Array.isArray(a) ? a : a == null ? [] : [a]).map(String);
+    // "aliases: Tom, Tommy" written on one line is two names, as Obsidian reads it; an empty list item is none.
+    const list = Array.isArray(a) ? a : typeof a === 'string' && !whole ? a.split(',') : a == null ? [] : [a];
+    return list.filter((x) => x != null).map((x) => String(x).trim()).filter(Boolean);
   }
 
   /* ---- field rows read from a note's properties (own-note types and tasks) ------------------------------- */
@@ -1198,7 +1200,7 @@ class TagSuggest extends EditorSuggest {
 }
 
 /* ---- the @ menu: every own-note type, then Note (at-menu-types criteria 1-11) ----------------------------- */
-/** @typedef {{ kind: 'note', name: string, aliases: string[], f: TFile, type: BtType | 'note' | 'file' }} NoteRow */
+/** @typedef {{ kind: 'note', name: string, aliases: string[], f: TFile, type: BtType | 'note' | 'file', alias?: string, rowed?: string[] }} NoteRow alias: the other name the link shows */
 /** @typedef {{ kind: 'type', type: BtType | 'note' | 'file' | 'date' } | NoteRow | { kind: 'new', name: string, type: BtType } | { kind: 'setup', type: BtType } | { kind: 'day', row: import('./logic').DateRow } | { kind: 'pickdate' }} AtChoice */
 /** @extends {EditorSuggest<AtChoice>} */
 class AtSuggest extends EditorSuggest {
@@ -1263,31 +1265,36 @@ class AtSuggest extends EditorSuggest {
       // shortcut: Note reads every note's aliases on each key; fine for vaults of a few thousand notes.
       // File: the vault's other files (PDFs, pictures), which Note leaves out.
       if (t === 'file') return L.peopleFor(this.app.vault.getFiles().filter((f) => f.extension !== 'md').map((f) => /** @type {NoteRow} */ ({ kind: 'note', name: f.name, aliases: [], f, type: 'file' })), q.trim()).slice(0, this.limit);
-      if (t === 'note') return L.peopleFor(this.app.vault.getMarkdownFiles().map((f) => /** @type {NoteRow} */ ({ kind: 'note', name: f.basename, aliases: this.b.aliasesOf(f), f, type: 'note' })), q.trim()).slice(0, this.limit);
+      if (t === 'note') return L.withAliasRows(L.peopleFor(this.app.vault.getMarkdownFiles().map((f) => /** @type {NoteRow} */ ({ kind: 'note', name: f.basename, aliases: this.b.aliasesOf(f), f, type: 'note' })), q.trim()).slice(0, this.limit), q, this.limit);
       const ft = this.withFolder(t, ctx);
       if (!ft) return [{ kind: 'setup', type: t }];
       // Trimmed: a stray space after a whole name must not hide it and offer it as new.
       const hits = L.peopleFor(this.b.notesIn(ft), q.trim()).slice(0, this.limit - 1);
       // Three spaces in and nothing found: the @ was text after all ("@goal/ and then a sentence"), so it closes.
       if (!hits.length && (q.match(/\s/g) || []).length >= 3) return [];
-      return name && !hits.some((h) => [h.name, ...h.aliases].some((n) => low(n) === low(name))) ? [...hits, { kind: 'new', name, type: ft }] : hits;
+      const rows = L.withAliasRows(hits, q, this.limit - 1);
+      return name && !hits.some((h) => [h.name, ...h.aliases].some((n) => low(n) === low(name))) ? [...rows, { kind: 'new', name, type: ft }] : rows;
     }
     // "@": the type list. "@pa": types starting with it, then the notes of every listed type (criterion 5).
     /** @type {AtChoice[]} */
     const types = listed.filter((x) => low(shownName(x)).startsWith(low(q))).map((type) => ({ kind: 'type', type }));
     if (!q) return types;
     const own = /** @type {BtType[]} */ (listed.filter((x) => typeof x !== 'string'));
-    const hits = L.peopleFor(own.flatMap((x) => { const ft = this.withFolder(x, ctx); return ft ? this.b.notesIn(ft) : []; }), q);
+    const found = L.peopleFor(own.flatMap((x) => { const ft = this.withFolder(x, ctx); return ft ? this.b.notesIn(ft) : []; }), q);
     /** @type {AtChoice[]} */
     // A space after the word ends it, as for notes: "call @Tom " is text, so no dates either.
     const dates = /\s$/.test(q) ? [] : L.datesFor(q, today).map((row) => /** @type {AtChoice} */ ({ kind: 'day', row }));
     // After a space with nothing found, the @ was just text ("@noon today"): the menu closes.
-    if (!hits.length && !dates.length && /\s/.test(q)) return [];
+    if (!found.length && !dates.length && /\s/.test(q)) return [];
+    // Alias rows only fill the places the types, dates and notes leave.
+    const room = Math.max(this.limit - types.length - dates.length, 0);
+    const named = (/** @type {NoteRow} */ h) => [h.name, ...h.aliases].some((n) => low(n) === low(q.trim()));
+    const hits = L.withAliasRows([...found.filter(named), ...found.filter((h) => !named(h))].slice(0, room), q, room);
     // "@Tom" still offers "Add Tom as a new Person" after Tomorrow; a whole date ("@tomorrow", "@dec 30") does not.
     const whole = dates.length > 0 && /\s/.test(q.trim()) || dates.some((d) => d.kind === 'day' && low(d.row.name) === low(q.trim()) && !L.monthOf(d.row.day));
-    const add = hits.length || types.length || whole || !name ? [] : own.map((x) => ({ kind: 'new', name, type: this.withFolder(x, ctx) || x }));
+    const add = found.length || types.length || whole || !name ? [] : own.map((x) => ({ kind: 'new', name, type: this.withFolder(x, ctx) || x }));
     // Dates before notes (date-shortcut criterion 3), except a note called exactly what was typed ("@Tom").
-    const exact = hits.filter((h) => [h.name, ...h.aliases].some((n) => low(n) === low(q.trim())));
+    const exact = hits.filter(named);
     return [...types, ...exact, ...dates, ...hits.filter((h) => !exact.includes(h)), ...add].slice(0, this.limit);
   }
   /** @param {AtChoice} c @param {HTMLElement} el */
@@ -1303,10 +1310,11 @@ class AtSuggest extends EditorSuggest {
       const pill = el.createSpan({ cls: 'lw-bt-person lw-bt-sname' });
       pill.style.setProperty('--lw-bt-c', colorOf(c.type));
       pill.createSpan({ cls: 'lw-bt-badge', text: L.initials(c.name) });
-      pill.appendText(c.name);
-    } else { iconBox(el, c.type); el.createSpan({ cls: 'lw-bt-sname', text: c.name }); }
-    const { type: picked, q } = L.atQuery(this.context ? this.context.query : '');
-    const also = L.aliasHint(c.name, c.aliases, q);
+      pill.appendText(c.alias || c.name);
+    } else { iconBox(el, c.type); el.createSpan({ cls: 'lw-bt-sname', text: c.alias || c.name }); }
+    const { type: picked } = L.atQuery(this.context ? this.context.query : '');
+    // An other name's row says whose it is; the note's own row, its other names without a row.
+    const also = c.alias ? `for ${c.name}` : L.aliasHint(c.name, c.aliases, c.rowed);
     if (also) el.createSpan({ cls: 'lw-bt-hint', text: also });
     if (picked === null) el.createSpan({ cls: 'lw-bt-label', text: shownName(c.type) });
   }
@@ -1330,12 +1338,12 @@ class AtSuggest extends EditorSuggest {
       editor.transaction({ changes: [{ from: start, to: end, text }], selection: { from: { line: start.line, ch: start.ch + text.length } } });
     };
     // In a table (its source line, or a cell being edited in place) the link's | is escaped.
-    const inTable = /^\s*\|/.test(editor.getLine(start.line)) || !!(/** @type {{ cm?: { dom: HTMLElement } }} */ (/** @type {unknown} */ (editor)).cm?.dom.closest('table'));
-    const put = (/** @type {TFile} */ f) => putText(this.b.linkTo(f, file.path, undefined, inTable), f.basename);
+    const inTable = /^[\s>]*\|/.test(editor.getLine(start.line)) || !!(/** @type {{ cm?: { dom: HTMLElement } }} */ (/** @type {unknown} */ (editor)).cm?.dom.closest('table'));
+    const put = (/** @type {TFile} */ f, /** @type {string | undefined} */ name) => putText(this.b.linkTo(f, file.path, name, inTable), f.basename);
     // A date: the link to its daily note (date-shortcut criteria 4, 5); Esc in the box leaves the @ text.
     if (c.kind === 'day') { putText(this.b.dayLink(c.row.day), 'The date'); return; }
     if (c.kind === 'pickdate') { new DatePickModal(this.app, dayOf(new Date()), (day) => putText(this.b.dayLink(day), 'The date')).open(); return; }
-    if (c.kind === 'note') { put(c.f); this.b.keepFolder(c.type); return; }
+    if (c.kind === 'note') { put(c.f, c.alias); this.b.keepFolder(c.type); return; }
     const t = c.type;
     if (c.kind === 'setup') {
       askFolder(this.app, t, `Where are ${t.name} notes?`, this.b.types()).then((folder) => folder && this.b.setFolder(t, folder)).catch((e) => console.error('[LifeWorld] @ menu', e));
