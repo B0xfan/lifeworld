@@ -51,6 +51,9 @@ const isNote = (path) => /\.md$/i.test(path);
 const KIND_ICONS = { text: 'type', date: 'calendar', number: 'hash', choice: 'circle-check', link: 'link' };
 // A column's width until one is dragged (bullet table), and the Add column's least.
 const KIND_WIDTHS = { text: 180, date: 150, number: 130, choice: 150, link: 170 };
+// A column menu's two sort words, by the column's kind.
+/** @type {Record<string, [string, string]>} */
+const SORT_WORDS = { text: ['Sort A to Z', 'Sort Z to A'], date: ['Oldest first', 'Newest first'], number: ['Smallest first', 'Largest first'] };
 const ADD_WIDTH = 90;
 /** @param {string} what @param {unknown} e */
 const failed = (what, e) => { console.error(`[LifeWorld] ${what}`, e); new Notice(`That did not work. ${e instanceof Error ? e.message : ''}`.trim()); };
@@ -1935,7 +1938,17 @@ class LiveList extends MarkdownRenderChild {
       if (kind !== 'text') setIcon(s.createSpan({ cls: 'lw-bt-kind' }), KIND_ICONS[kind]);
       s.appendText(name);
       if (on) setIcon(s.createSpan({ cls: 'lw-bt-kind' }), on.desc ? 'arrow-up' : 'arrow-down');
-      press(th, () => { const n = L.nextSort(q.sort, by); return this.setSource('sort', L.sortText(n, [...fields.map((f) => f.name), 'bullet', 'note'])); });
+      // A click on a column name opens its menu: sort it, or delete it (every column but Title).
+      press(th, (e) => {
+        const sortBy = (/** @type {import('./logic').BtSort | null} */ n) => { this.setSource('sort', L.sortText(n, [...fields.map((f) => f.name), 'bullet', 'note'])).catch((err) => failed('sort', err)); };
+        const [up, down] = SORT_WORDS[kind] || SORT_WORDS.text;
+        const m = new Menu();
+        m.addItem((it) => it.setTitle(up).setIcon('arrow-down').setChecked(!!on && !on.desc).onClick(() => sortBy({ field: by, desc: false })));
+        m.addItem((it) => it.setTitle(down).setIcon('arrow-up').setChecked(!!on && on.desc).onClick(() => sortBy({ field: by, desc: true })));
+        if (on) m.addItem((it) => it.setTitle('Clear sort').setIcon('x').onClick(() => sortBy(null)));
+        if (by !== 'Bullet') { m.addSeparator(); m.addItem((it) => it.setTitle('Delete column').setIcon('trash-2').onClick(() => { this.deleteColumn(q, by).catch((err) => failed('delete column', err)); })); }
+        m.showAtMouseEvent(menuEvent(e, th));
+      });
       const col = cols.createEl('col');
       const size = (/** @type {number} */ w) => { now.set(key, w); col.style.setProperty('--lw-bt-w', `${w}px`); fit(); };
       size(q.widths[low(key)] || (by === 'Bullet' ? 240 : KIND_WIDTHS[kind]));
@@ -2192,6 +2205,17 @@ class LiveList extends MarkdownRenderChild {
     if (!(await confirmAction(this.b.app, 'Delete table', `Delete ${name}? Its rows stay in your notes as bullets with their fields.`, 'Delete'))) return;
     const info = this.ctx.getSectionInfo(this.containerEl);
     if (!(await this.b.editNote(this.sourcePath, (lines) => L.blockChange(lines, this.src, info ? info.lineStart : -1, info ? info.lineEnd : -1, null)))) new Notice("The table's own lines were not found in this note, or another table there reads the same, so nothing was changed.");
+  }
+  // The field goes from the type, so from every table of it; values already written stay in the notes.
+  /** @param {import('./logic').BtQuery} q @param {string} name */
+  async deleteColumn(q, name) {
+    if (!(await confirmAction(this.b.app, 'Delete column', `Delete the ${name} column from every #${q.type.name} table? What is already written in it stays in your notes.`, 'Delete'))) return;
+    const types = this.b.types();
+    const now = types.find((t) => t.name === q.type.name);
+    if (!now) { new Notice(`There is no type called ${q.type.name} any more.`); return; }
+    await this.b.saveTypes(types.map((t) => (t === now ? { ...t, fields: t.fields.filter((f) => L.propKey(f.name) !== L.propKey(name)) } : t)));
+    // A sort by the column it no longer has would only say "has no field" over the table.
+    if (q.sort && low(q.sort.field) === low(name)) await this.setSource('sort', ''); else this.drawSoon(0);
   }
   // In this tab when the row is in this note, else in a new one, so the table stays open.
   /** @param {TableRow} r */
