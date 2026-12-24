@@ -1041,3 +1041,15 @@ function nop2() {}
 startupChecks.then(writeBack).then(() => writeBackHabits()).then(() => {
   console.log(`RESULT ${n} ${failed}`);
 }).catch((e) => { console.log('CRASH', e && e.stack); console.log(`RESULT ${n} ${failed + 1}`); });
+
+// Pinned shortcuts card (2026-12-24): "+ Pin" searches the vault, × unpins; only the saved path list changes.
+{
+  const t = require('fs').readFileSync(path.join(__dirname, '..', 'src', 'today', 'main.js'), 'utf8');
+  const card = t.slice(t.indexOf('  renderPinned('), t.indexOf('  renderClockWidget('));
+  ok(/new PinPicker\(this\.app, \(path\) => plugin\.savePins\(\[\.\.\.plugin\.pins, path\]\), plugin\.pins\)/.test(card), 'the card\'s Pin button opens the search and leaves out what is already pinned');
+  ok(/plugin\.savePins\(plugin\.pins\.filter\(\(q\) => q !== p\.path\)\)/.test(card), '× unpins by path');
+  ok(!/vault\.(rename|delete|trash|modify|process)|fileManager/.test(card), 'pinning and unpinning never touch the note itself');
+  ok(!/in settings/.test(card), 'the empty card no longer sends you to Settings');
+  const sp = t.slice(t.indexOf('  async savePins('), t.indexOf('  async saveWeather('));
+  ok(/catch \(e\) \{\s*this\.pins = before;/.test(sp) && /new Notice\(/.test(sp) && /v\.refresh\(\)/.test(sp), 'a saved pin re-reads the page data, so the card shows it at once; a failed save puts the list back and says so');
+}

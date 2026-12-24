@@ -216,6 +216,8 @@ html:not(#a4t-guard) .a4t-root .a4t-proj:hover { color: var(--a4t-paper); }
 /* Active projects (option 1, 2026-10-18): one plain line per project, the area start as a faint label. */
 html:not(#a4t-guard) .a4t-root .a4t-prow { display: block; width: 100%; padding: 3px 6px; border-radius: var(--a4t-r-control); font-size: 13px; line-height: 1.4; color: var(--a4t-dim); white-space: normal; overflow-wrap: anywhere; text-align: left; justify-content: flex-start; }
 html:not(#a4t-guard) .a4t-root .a4t-prow:hover { background: var(--a4t-wash); color: var(--a4t-paper); }
+html:not(#a4t-guard) .a4t-root .a4t-pin { display: flex; align-items: center; gap: 4px; }
+html:not(#a4t-guard) .a4t-root .a4t-pin .a4t-prow { flex: 1; min-width: 0; }
 html:not(#a4t-guard) .a4t-root .a4t-plab { color: var(--a4t-faint); }
 html:not(#a4t-guard) .a4t-root .a4t-plab::after { content: '\00b7'; margin: 0 6px; }
 html:not(#a4t-guard) .a4t-root .a4t-journal { color: var(--a4t-dim); font-size: 14px; line-height: 1.6; margin: 0 0 8px; }

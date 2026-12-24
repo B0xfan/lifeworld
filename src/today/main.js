@@ -1298,9 +1298,24 @@ class TodayPlugin extends Plugin {
     await this.saveData(data);
   }
 
-  // Pinned shortcuts and World clock places (Settings, launch section 4); open pages redraw.
+  // Pinned shortcuts (Settings and the card) and World clock places; open pages redraw. Pins re-read
+  // through refresh, since the card draws from the collected page data. this.pins is set before the
+  // save so a second quick click builds on the first.
   /** @param {unknown} list */
-  async savePins(list) { const data = /** @type {Fm} */ ((await this.loadData()) || {}); const pins = normalizePins(list); data.pins = pins; await this.saveData(data); this.pins = pins; this.layoutChanged(); }
+  async savePins(list) {
+    const before = /** @type {string[]} */ (this.pins), pins = normalizePins(list);
+    this.pins = pins;
+    try {
+      const data = /** @type {Fm} */ ((await this.loadData()) || {});
+      data.pins = pins;
+      await this.saveData(data);
+    } catch (e) {
+      this.pins = before;
+      console.error('[LifeWorld] could not save pins', e);
+      new Notice('Could not save your pinned shortcuts. Try again.');
+    }
+    this.app.workspace.getLeavesOfType(VIEW_TYPE).forEach((l) => { const v = /** @type {TodayView} */ (l.view); if (v && v.refresh) v.refresh(); });
+  }
   // Weather settings (launch section 7): saved, the forecast read again, open pages redraw.
   /** @param {Partial<WeatherSettings>} patch */
   async saveWeather(patch) {
@@ -2151,9 +2166,9 @@ class PlaceSuggest extends AbstractInputSuggest {
 // Settings › Pinned shortcuts › Add: any note or folder in the vault.
 /** @extends {FuzzySuggestModal<import('obsidian').TAbstractFile>} */
 class PinPicker extends FuzzySuggestModal {
-  /** @param {import('obsidian').App} app @param {(path: string) => unknown} onPick */
-  constructor(app, onPick) { super(app); this.onPick = onPick; this.setPlaceholder('Pick a note or folder to pin'); }
-  getItems() { return this.app.vault.getAllLoadedFiles().filter((f) => (f instanceof TFolder && f.path !== '/') || (f instanceof TFile && f.extension === 'md')); }
+  /** @param {import('obsidian').App} app @param {(path: string) => unknown} onPick @param {string[]} [pinned] already pinned, left out */
+  constructor(app, onPick, pinned = /** @type {string[]} */ ([])) { super(app); this.onPick = onPick; this.pinned = new Set(pinned); this.setPlaceholder('Pick a note or folder to pin'); }
+  getItems() { return this.app.vault.getAllLoadedFiles().filter((f) => !this.pinned.has(f.path) && ((f instanceof TFolder && f.path !== '/') || (f instanceof TFile && f.extension === 'md'))); }
   /** @param {import('obsidian').TAbstractFile} f */
   getItemText(f) { return f instanceof TFolder ? `${f.path}/` : f.path; }
   /** @param {import('obsidian').TAbstractFile} f */
@@ -2500,7 +2515,7 @@ class TodaySettingTab extends PluginSettingTab {
         new Setting(host).setName(/** @type {string} */ (p.split('/').pop()) || p).setDesc(f ? (f instanceof TFolder ? `Folder: ${p}` : p) : `${p} (not found)`)
           .addButton((b) => b.setButtonText('Remove').onClick(async () => { await plugin.savePins(plugin.pins.filter((x) => x !== p)); this.renderSetup(); }));
       }
-      new Setting(host).setName('Add a note or folder').addButton((b) => b.setButtonText('Add').onClick(() => new PinPicker(this.app, async (path) => { await plugin.savePins([...plugin.pins, path]); this.renderSetup(); }).open()));
+      new Setting(host).setName('Add a note or folder').addButton((b) => b.setButtonText('Add').onClick(() => new PinPicker(this.app, async (path) => { await plugin.savePins([...plugin.pins, path]); this.renderSetup(); }, plugin.pins).open()));
     }
   }
 
@@ -4383,17 +4398,26 @@ class TodayView extends ItemView {
     if (!card.headlines.length && !card.failed.length) body.createDiv({ cls: 'a4t-empty', text: card.waiting ? 'reading your feeds' : 'no headlines yet' });
   }
 
-  // Pinned shortcuts (launch section 4): picked in Settings; a note opens, a folder shows in the file list.
+  // Pinned shortcuts (launch section 4): "+ Pin" searches the vault, × unpins; a note opens, a folder
+  // shows in the file list. Only the saved path list changes: the note itself never moves.
   /** @param {HTMLElement} body @param {HTMLElement} el */
   renderPinned(body, el) {
     el.addClass('a4t-card');
-    this.cardHead(body, 'Pinned', 'Your shortcuts');
+    const plugin = this.plugin;
+    const head = this.cardHead(body, 'Pinned', 'Your shortcuts');
+    const add = head.createEl('button', { cls: 'a4t-btn a4t-ghost', attr: { 'aria-label': 'Pin a note or folder' } });
+    setIcon(add.createSpan({ cls: 'a4t-ic' }), 'plus');
+    add.appendText('Pin');
+    add.addEventListener('click', () => new PinPicker(this.app, (path) => plugin.savePins([...plugin.pins, path]), plugin.pins).open());
     const list = /** @type {TodayData} */ (this.data).pins.filter((p) => !p.gone);
-    if (!list.length) { body.createDiv({ cls: 'a4t-empty', text: 'pick notes and folders in settings' }); return; }
+    if (!list.length) { body.createDiv({ cls: 'a4t-empty', text: 'pin a note or folder you open often' }); return; }
     for (const p of list) {
-      const b = body.createEl('button', { cls: 'a4t-prow', attr: { 'aria-label': p.folder ? `Show folder ${p.name}` : `Open ${p.name}` } });
+      const row = body.createDiv({ cls: 'a4t-pin' });
+      const b = row.createEl('button', { cls: 'a4t-prow', attr: { 'aria-label': p.folder ? `Show folder ${p.name}` : `Open ${p.name}` } });
       b.createSpan({ text: p.folder ? `${p.name}/` : p.name });
-      b.addEventListener('click', (e) => (p.folder ? this.plugin.revealFolder(p.path) : this.plugin.openPath(p.path, Keymap.isModEvent(e))));
+      b.addEventListener('click', (e) => (p.folder ? plugin.revealFolder(p.path) : plugin.openPath(p.path, Keymap.isModEvent(e))));
+      const x = row.createEl('button', { cls: 'a4t-btn a4t-ghost a4t-mini', text: '×', attr: { 'aria-label': `Unpin ${p.name}`, title: 'Unpin' } });
+      x.addEventListener('click', () => { x.disabled = true; plugin.savePins(plugin.pins.filter((q) => q !== p.path)); });
     }
   }
 
