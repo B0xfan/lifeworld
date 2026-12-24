@@ -1281,12 +1281,18 @@ class AtSuggest extends EditorSuggest {
     const types = listed.filter((x) => [shownName(x), ...(typeof x === 'string' ? [] : x.aliases)].some((n) => low(n).startsWith(low(q)))).map((type) => ({ kind: 'type', type }));
     if (!q) return types;
     const own = /** @type {BtType[]} */ (listed.filter((x) => typeof x !== 'string'));
-    const found = L.peopleFor(own.flatMap((x) => { const ft = this.withFolder(x, ctx); return ft ? this.b.notesIn(ft) : []; }), q);
+    const pool = own.flatMap((x) => { const ft = this.withFolder(x, ctx); return ft ? this.b.notesIn(ft) : []; });
+    const found = L.peopleFor(pool, q);
     /** @type {AtChoice[]} */
     // A space after the word ends it, as for notes: "call @Tom " is text, so no dates either.
     const dates = /\s$/.test(q) ? [] : L.datesFor(q, today).map((row) => /** @type {AtChoice} */ ({ kind: 'day', row }));
-    // After a space with nothing found, the @ was just text ("@noon today"): the menu closes.
-    if (!found.length && !dates.length && /\s/.test(q)) return [];
+    // After a space with nothing found, the @ was just text ("@noon today"): the menu closes, unless it reads
+    // like a new name ("@St. Elm", owner 2026-12-24) so it can be added. "@Tom Monday" starts with a note's
+    // name or other name ("Tom", "Tom Baker", "Mara Lopez.", "Tom's"), so it was a link then text, and Enter still starts
+    // a new line. shortcut: a new "Tom Garcia" next to a "Tom" needs @Person/Tom Garcia.
+    const typed = low(q.trim());
+    const known = pool.some((h) => [h.name, ...h.aliases].some((n) => n && typed.startsWith(low(n)) && /^[\s.,;:!?'’-]/.test(typed.slice(low(n).length))));
+    if (!found.length && !dates.length && /\s/.test(q) && (known || !L.nameLike(q))) return [];
     // Alias rows only fill the places the types, dates and notes leave.
     const room = Math.max(this.limit - types.length - dates.length, 0);
     const named = (/** @type {NoteRow} */ h) => [h.name, ...h.aliases].some((n) => low(n) === low(q.trim()));

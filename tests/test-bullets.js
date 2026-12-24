@@ -321,6 +321,15 @@ assert.deepStrictEqual(L.withAliasRows([tom], 'bak').map((r) => r.alias || r.nam
 assert.deepStrictEqual(L.withAliasRows([tom], '').map((r) => r.alias || r.name), ['Tom Baker'], 'nothing typed: no alias rows');
 assert.strictEqual(L.withAliasRows([tom], 'tommy')[1].name, 'Tom Baker', 'the alias row is the same note');
 assert.strictEqual(L.aliasHint('Tom Baker', ['Tom'], L.withAliasRows([tom], 'tom')[0].rowed), '', 'an alias with its own row is not repeated as a hint');
+// "@St. Elm" (owner, 2026-12-24): a capitalized name keeps the menu open to add it; "@noon today" does not.
+assert.deepStrictEqual(['St. Elm', 'Blue Fern Cafe', 'St. Elm ', 'noon today', 'St. elm', 'A B C D E'].map(L.nameLike), [true, true, false, false, false, false]);
+// Review: digits are not names ("8 AM", "Feb 1 2"), joining words are ("Casa de Campo", also while typing "Casa de"),
+// and two spaces in a row close it, so no "St.  Elm" note twice.
+assert.deepStrictEqual(['8 AM', '10 30', 'Feb 1 2', 'Casa de Campo', 'Casa de', 'de Campo', 'St.  Elm', 'Tom Monday'].map(L.nameLike), [false, false, false, true, true, false, false, false]);
+// Review 2: a date word first or a sentence's end is text, not a new name.
+assert.deepStrictEqual(['Friday Tom', 'Tomorrow Call', 'Dec 30', 'Mara Lopez.', 'Mara Lopez,', 'Sapo Cafe'].map(L.nameLike), [false, false, false, false, false, true]);
+// Review 3: a date word anywhere, the menu's other date spellings, and a sentence break inside are text too.
+assert.deepStrictEqual(['Mara Friday', 'Noon Today', 'Tues Lunch', 'Sept Review', 'Next Friday Lunch', 'Home. Call Mara', 'Dr. Elm', 'J. Elm Park', 'Mara, Tom'].map(L.nameLike), [false, false, false, false, false, false, true, true, false]);
 // Review: alias rows only take places left under the limit, so no matching note drops out.
 const toms = 'ABCDEFGHIJKLMNOPQRST'.split('').map((c) => ({ name: `Tom ${c}`, aliases: ['Tommy', 'Tomas'] }));
 const capped = L.withAliasRows(toms, 'tom', 29);

@@ -824,6 +824,19 @@ function datesFor(typed, today) {
   return out;
 }
 
+// Text after a plain @ that reads like a new name still being typed: a capitalized first word, then up to three more,
+// each capitalized or a small joining word ("St. Elm", "Casa de Campo"). Not "noon today", "8 AM" or "Feb 1 2"
+// (no words that start with a digit), no date word anywhere ("Friday Tom", "Mara Friday", "Next Friday Lunch"),
+// no sentence break ("Mara Lopez.", "Home. Call Mara"; "St." and "J." are fine), no space at the end or two in a row.
+const DATE_WORDS = new Set(['today', 'tonight', 'tomorrow', 'yesterday', 'next', 'this', 'tues', 'thur', 'thurs', 'sept', ...[...DAY_NAMES, ...MONTHS].flatMap((d) => [low(d), low(d).slice(0, 3)])]);
+const JOINERS = new Set(['de', 'del', 'la', 'las', 'los', 'el', 'y', 'e', 'of', 'the', 'and', 'on', 'van', 'von', 'da', 'di', 'du', 'le']);
+/** @param {string} q */
+const nameLike = (q) => {
+  if (/\s$|\s\s|[.,;:!?]$/.test(q)) return false;
+  const words = q.trim().split(' ');
+  return words.length <= 4 && /^\p{Lu}/u.test(words[0])
+    && words.every((w) => (/^\p{Lu}/u.test(w) || JOINERS.has(w)) && !DATE_WORDS.has(low(w).replace(/[.,]$/, '')) && !/[,;:!?]/.test(w) && !(w.endsWith('.') && w.length > 3));
+};
 // A note's other names (aliases), none twice and none that is only its name again.
 /** @param {string} name @param {string[]} aliases */
 const otherNames = (name, aliases) => [...new Set(aliases.filter((a) => a && low(a) !== low(name)))];
@@ -863,4 +876,4 @@ function wikiLink(lt, own, name, inTable) {
   return `[[${lt}${lt === shown ? '' : `${inTable ? '\\|' : '|'}${shown}`}]]`;
 }
 
-export { wikiLink, MIN_WIDTH, parseWidths, widthsText, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, aliasHint, withAliasRows, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };
+export { wikiLink, MIN_WIDTH, parseWidths, widthsText, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, nextSort, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, whereValues, initials, aliasHint, withAliasRows, nameLike, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };
