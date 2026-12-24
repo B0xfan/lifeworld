@@ -91,6 +91,8 @@ class Bullets {
 
   /* ---- settings --------------------------------------------------------------------------------------- */
   saved() { const h = this.host.store[HOST] || {}; return /** @type {Fm} */ (h.bullets || {}); }
+  // Every tag in the vault ("#work"); getTags is not in Obsidian's public API, so none when it is missing.
+  vaultTags() { return this.app.metadataCache.getTags ? Object.keys(this.app.metadataCache.getTags()) : []; }
   // Notes whose rows are folded under their line (the arrow left of a task or own-note line).
   // shortcut: kept by note path, so a renamed note shows its rows again; upgrade by moving the path on rename.
   foldedRows() { const f = this.saved().folded; return new Set(Array.isArray(f) ? f.filter((x) => typeof x === 'string') : []); }
@@ -1117,7 +1119,7 @@ class Bullets {
           if (f && (type === L.TASK ? this.isTaskNote(f) : true)) {
             const fm = (this.app.metadataCache.getFileCache(f) || {}).frontmatter || {};
             // shortcut: no arrow on a line with lines indented under it, where Obsidian draws its own; upgrade by folding the rows with Obsidian's fold.
-            const next = Array.from({ length: Math.min(doc.lines - n, 60) }, (_, i) => doc.line(n + 1 + i).text).find((x) => x.trim());
+            /** @type {string | undefined} */ let next; for (let i = n + 1; i <= Math.min(doc.lines, n + 60) && next === undefined; i++) if (doc.line(i).text.trim()) next = doc.line(i).text;
             const arrow = !!L.listLine(ln.text) && !(next !== undefined && depthOf(next) > depthOf(ln.text));
             // Rows hide only under a folded arrow: a line with no arrow always shows them.
             const shut = arrow && folded.has(f.path);
@@ -1255,7 +1257,7 @@ class TagSuggest extends EditorSuggest {
     // A tag already in the vault that is no type stays with Obsidian's own tag box (#new, #real-estate).
     if (m[2] && !L.menuFor(this.b.types(), m[2]).some((c) => c.kind === 'type' && !c.near)) {
       const q = `#${m[2].toLowerCase()}`;
-      const tags = this.app.metadataCache.getTags ? Object.keys(this.app.metadataCache.getTags()) : [];
+      const tags = this.b.vaultTags();
       if (tags.some((t) => t.toLowerCase().startsWith(q))) return null;
     }
     // Nothing to offer (a new tag on a plain line): Obsidian's own tag box stays.
@@ -1702,7 +1704,7 @@ class TableModal extends Modal {
     const go = () => {
       const types = this.b.types();
       /** @type {BtType} */
-      const type = { name: L.tableTypeName(title, types, this.app.metadataCache.getTags ? Object.keys(this.app.metadataCache.getTags()) : []), color: L.COLORS[types.length % L.COLORS.length], aliases: [], fields: [], where: 'note' };
+      const type = { name: L.tableTypeName(title, types, this.b.vaultTags()), color: L.COLORS[types.length % L.COLORS.length], aliases: [], fields: [], where: 'note' };
       this.close();
       this.b.saveTypes([...types, type]).then(() => this.done(title, type)).catch((e) => failed('make the table', e));
     };
