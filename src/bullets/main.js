@@ -309,7 +309,16 @@ class Bullets {
       .then((ms) => { ext.push(this.editorExtension(/** @type {CM} */ (Object.assign({}, ...ms)))); this.app.workspace.updateOptions(); })
       .catch((e) => console.warn('[LifeWorld] typed bullets in Live Preview unavailable', e));
     p.registerEvent(this.app.metadataCache.on('changed', (f) => this.changed(f)));
-    p.registerEvent(this.app.vault.on('rename', (f, old) => { for (const l of this.lists) l.moved(old, f.path); this.refreshSoon(); }));
+    p.registerEvent(this.app.vault.on('rename', (f, old) => {
+      for (const l of this.lists) l.moved(old, f.path);
+      // A renamed folder takes the types kept in it along, or their lines lose their notes.
+      if (f instanceof TFolder) {
+        const ts = this.types();
+        const next = ts.map((t) => { const to = L.movedFolder(t.folder || '', old, f.path); return to === (t.folder || '') ? t : { ...t, folder: to }; });
+        if (next.some((t, i) => t !== ts[i])) this.saveTypes(next).catch((e) => failed('follow the renamed folder', e));
+      }
+      this.refreshSoon();
+    }));
     p.registerEvent(this.app.vault.on('delete', () => this.refreshSoon()));
     p.register(() => { if (this.timer) window.clearTimeout(this.timer); });
     // At midnight the chips' Today, Tomorrow and Yesterday move on: Live Preview and every reading view (pop-outs too) redraw.
@@ -431,7 +440,7 @@ class Bullets {
     if (type.where === 'folder') return this.linkOwnNote(editor, file, line, original, l.textAt, body, type, bullet);
     const lines = this.docLines(editor);
     const have = L.fieldsUnder(lines, line).map((f) => f.name);
-    const add = L.fieldLinesFor(type, l.indent, have, this.startValues(type, body, file));
+    const add = L.fieldLinesFor(type, l.indent, have, this.startValues(type, body, file), L.kidIndent(lines, line));
     const head = bullet ? `${l.indent}${bullet}${body}` : text;
     // At the note's end or before a paragraph, blank lines go under the block too, or every click and word below lands in its last field.
     const gap = add.length ? L.gapAfter(lines, line) : { end: line, text: '', move: false };
@@ -1061,7 +1070,8 @@ class Bullets {
             view.dispatch({ changes: { from, to, insert } });
           };
           const start = L.monthOf(this.day) ? `${this.day}-01` : this.day;
-          new DatePickModal(app, start, (day) => change(at, at + raw.length, dayLink(day)), () => {
+          // A month chip opens on its 1st: Set without picking another day keeps the month.
+          new DatePickModal(app, start, (day) => { if (day !== start || !L.monthOf(this.day)) change(at, at + raw.length, dayLink(day)); }, () => {
             // Clear (criterion 7): the link and one space next to it go, the one after first; never the
             // space of a "- ", "- [ ] ", "> " or "## " marker, or the line would lose its bullet, quote or heading.
             const doc = view.state.doc;
@@ -1759,7 +1769,8 @@ class ColumnModal extends Modal {
       const now = this.b.types().find((t) => t.name === this.type.name);
       if (!now) { msg.setText(`There is no type called ${this.type.name} any more.`); return; }
       if (!f.name || /:/.test(f.name)) { msg.setText(f.name ? 'The name cannot hold a colon.' : 'Give the column a name.'); return; }
-      if (now.fields.some((x) => L.propKey(x.name) === L.propKey(f.name))) { msg.setText(`${now.name} already has ${f.name}.`); return; }
+      const clash = L.columnClash(now, f.name);
+      if (clash) { msg.setText(clash); return; }
       if (f.kind === 'choice' && !(f.options || []).length) { msg.setText('Write the options to choose from.'); return; }
       this.close();
       this.b.saveTypes(this.b.types().map((t) => (t === now ? { ...t, fields: [...t.fields, f] } : t))).then(this.done).catch((e) => failed('add a column', e));
@@ -1966,7 +1977,7 @@ class LiveList extends MarkdownRenderChild {
       });
       const col = cols.createEl('col');
       const size = (/** @type {number} */ w) => { now.set(key, w); col.style.setProperty('--lw-bt-w', `${w}px`); fit(); };
-      size(q.widths[low(key)] || (by === 'Bullet' ? 240 : KIND_WIDTHS[kind]));
+      size((L.own(q.widths, low(key)) && q.widths[low(key)]) || (by === 'Bullet' ? 240 : KIND_WIDTHS[kind]));
       if (isNote(this.sourcePath)) this.drawGrip(th, name, key, q, size, () => now.get(key) || 0);
     };
     header('Title', 'Bullet', 'text');
@@ -2008,7 +2019,7 @@ class LiveList extends MarkdownRenderChild {
     };
     let from = 0;
     grip.addEventListener('click', (e) => e.stopPropagation());
-    grip.addEventListener('dblclick', (e) => { e.stopPropagation(); if (q.widths[low(key)]) save(null); });
+    grip.addEventListener('dblclick', (e) => { e.stopPropagation(); if (L.own(q.widths, low(key))) save(null); });
     grip.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       e.preventDefault(); e.stopPropagation();

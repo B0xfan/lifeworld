@@ -435,16 +435,38 @@ const childIndent = (indent) => (/ /.test(indent) ? `${indent}    ` : `${indent}
 
 // The field lines to add under a bullet, skipping those already there (criterion 2: never duplicated).
 // values: a field's starting value by its name in lower case (criterion 19), ahead of its default.
-/** @param {BtType} type @param {string} indent @param {string[]} have field names already under it @param {Record<string, string>} [values] */
-function fieldLinesFor(type, indent, have, values = {}) {
+/** @param {BtType} type @param {string} indent @param {string[]} have field names already under it @param {Record<string, string>} [values] @param {string} [kid] the indent of the lines already under it */
+function fieldLinesFor(type, indent, have, values = {}, kid = childIndent(indent)) {
   const h = new Set(have.map(low));
-  return type.fields.filter((f) => !h.has(low(f.name))).map((f) => `${childIndent(indent)}- ${f.name}:: ${(own(values, low(f.name)) && values[low(f.name)]) || f.default || ''}`);
+  return type.fields.filter((f) => !h.has(low(f.name))).map((f) => `${kid}- ${f.name}:: ${(own(values, low(f.name)) && values[low(f.name)]) || f.default || ''}`);
+}
+
+// The indent for a new line under the bullet on line i: that of the list line already under it, so both count as its fields.
+/** @param {string[]} lines @param {number} i */
+function kidIndent(lines, i) {
+  const head = listLine(lines[i]);
+  const kid = listLine(lines[textEnd(lines, i) + 1] || '');
+  return kid && head && kid.depth > head.depth ? kid.indent : childIndent(head ? head.indent : '');
+}
+// A folder path after the folder `old` was renamed to `now`: the same, or moved with it.
+/** @param {string} folder @param {string} old @param {string} now */
+const movedFolder = (folder, old, now) => (folder === old ? now : folder.startsWith(`${old}/`) ? now + folder.slice(old.length) : folder);
+// Why a new column cannot have this name, or '': taken by a field, by a starting property that tells the type's notes
+// apart (a "Type" column would rewrite type: place), or by the built-in Bullet and Note keys.
+/** @param {BtType} type @param {string} name */
+function columnClash(type, name) {
+  const k = propKey(name);
+  if (type.fields.some((x) => propKey(x.name) === k)) return `${type.name} already has ${name}.`;
+  if (Object.keys(type.props || {}).some((p) => propKey(p) === k)) return `${name} is the property that marks a ${type.name} note. Pick another name.`;
+  if (['bullet', 'note'].includes(low(name))) return `${name} is a name LifeWorld uses itself. Pick another name.`;
+  return '';
 }
 
 // The code fence open after this line ('' = none): a fence closes only on the same character, as long or longer.
 /** @param {string} fence @param {string} line */
 function fenceAfter(fence, line) {
-  const f = /^\s*(`{3,}|~{3,})/.exec(line);
+  // A block may open on a bullet ("- ```js"); inside a block such a line is code.
+  const f = (fence ? /^\s*(`{3,}|~{3,})/ : /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}|~{3,})/).exec(line);
   if (!f) return fence;
   if (!fence) return f[1];
   // Only a bare fence line closes ("```js" inside a block does not).
@@ -461,7 +483,7 @@ function bulletsIn(text, type) {
     const was = fence;
     fence = fenceAfter(fence, lines[i]);
     if (was || fence) continue;
-    const t = tagAtEnd(lines[i]);
+    const t = !fieldLine(lines[i]) && tagAtEnd(lines[i]);
     if (!t) continue;
     const wanted = low(t.tag) === low(type.name) || type.aliases.some((a) => low(a) === low(t.tag));
     if (!wanted) continue;
@@ -556,7 +578,7 @@ const MIN_WIDTH = 48; const MAX_WIDTH = 1200;
 const colKey = (name) => (low(name) === 'title' ? `${name} (field)` : name);
 // The widths line for these columns, in table order; a column with no width of its own is left out.
 /** @param {string[]} names @param {Record<string, number>} widths */
-const widthsText = (names, widths) => names.filter((n) => widths[low(n)]).map((n) => `${n} ${widths[low(n)]}`).join(', ');
+const widthsText = (names, widths) => names.filter((n) => own(widths, low(n)) && widths[low(n)]).map((n) => `${n} ${widths[low(n)]}`).join(', ');
 
 const DOWN = ['desc', 'descending', 'z to a', 'newest first'];
 // "Publish desc" -> Publish, reversed. A field really called "Meta desc" is that field, not Meta reversed. null: no such field.
@@ -782,8 +804,7 @@ function fieldChange(lines, i, name, to) {
 /** @param {string[]} lines @param {BtType} type @param {Record<string, string>} values @returns {{ line: number, change: Change }} */
 function rowChange(lines, type, values) {
   let fence = ''; let open = lines.length;
-  // A block may open on a bullet ("- ```js"), so the marker is not part of the fence test here.
-  lines.forEach((l, i) => { const was = fence; fence = fenceAfter(fence, l.replace(/^(\s*)([-*+]|\d+[.)])\s+(?=[`~]{3})/, '$1')); if (!was && fence) open = i; });
+  lines.forEach((l, i) => { const was = fence; fence = fenceAfter(fence, l); if (!was && fence) open = i; });
   const end = fence ? open : lines.length;
   const blank = fence ? 1 : 2;
   const row = [`- #${type.name}`, ...(type.where === 'note' ? fieldLinesFor(type, '', [], values) : [])].join('\n');
@@ -925,4 +946,4 @@ function wikiLink(lt, own, name, inTable) {
   return `[[${lt}${lt === shown ? '' : `${inTable ? '\\|' : '|'}${shown}`}]]`;
 }
 
-export { LATER, tableTypeName, wikiLink, MIN_WIDTH, parseWidths, widthsText, colKey, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, textEnd, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, rowEnd, rowDelete, whereValues, initials, aliasHint, withAliasRows, nameLike, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };
+export { kidIndent, movedFolder, columnClash, LATER, tableTypeName, wikiLink, MIN_WIDTH, parseWidths, widthsText, colKey, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, textEnd, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, rowEnd, rowDelete, whereValues, initials, aliasHint, withAliasRows, nameLike, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };

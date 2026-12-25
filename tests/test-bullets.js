@@ -421,6 +421,34 @@ for (const [before, after, line] of [
 assert.ok(L.rowChange(['x'], post, L.whereValues([{ field: 'Status', not: false, value: 'Draft' }, { field: 'Publish', not: true, value: 'empty' }], post.fields)).change.text.includes('Status:: Draft'), 'a new row passes the where line');
 assert.strictEqual(L.rowChange(['- x'], { ...post, where: 'folder' }, {}).change.text, '\n- #Post\n\n', 'a type with its own notes: no field lines');
 assert.strictEqual(L.rowChange(['- ```js', '  foo()', '  ```'], { ...post, where: 'folder' }, {}).change.from.line, 2, 'review r2: a closed code block on a bullet is not open; the row goes after it');
+// 1.8.0 release review: a code block opened on a bullet closes at its own fence, so what follows is found again.
+{
+  const bulletFence = '- ```sh\n  npm i\n  ```\n';
+  assert.strictEqual(L.bulletsIn(`${bulletFence}- a #Post`, post).length, 1, 'a row below a bullet code block is found');
+  assert.strictEqual(L.bulletsIn(`${bulletFence}\`\`\`\n- demo #Post\n\`\`\``, post).length, 0, 'a sample in a later code block is not a row');
+  const doc = `${bulletFence}${L.tableBlock('', 'Post')}`;
+  assert.ok(L.blockChange(doc.split('\n'), 'type: Post', 3, 3, 'type: Post\nsort: Status'), 'a table below a bullet code block is found');
+  assert.strictEqual(L.fenceAfter('```', '- ```'), '```', 'inside a block, a bulleted fence line is code, not a close');
+  // A text cell ending in the table's own tag is a value, not a second row.
+  assert.deepStrictEqual(L.bulletsIn('- a #Post\n\t- Status:: see #Post', post).map((x) => x.line), [0], 'a field value ending in the tag is no row');
+  // A field line is added with the indent of the lines already under the bullet, so both are its fields.
+  const two = ['- Pick host', '  - Publish:: 2027-01-01'];
+  assert.strictEqual(L.kidIndent(two, 0), '  ', 'the indent already under it');
+  assert.strictEqual(L.kidIndent(['- Pick host'], 0), '\t', 'none under it: one tab more');
+  const added = [two[0], ...L.fieldLinesFor(post, '', ['Publish'], {}, L.kidIndent(two, 0)), two[1]];
+  assert.deepStrictEqual(L.fieldsUnder(added, 0).map((f) => f.name), ['Status', 'Impressions', 'Publish'], 'all three are its fields');
+  // A column called "constructor" reads no width from Object itself.
+  assert.ok(!L.own(L.parseWidths('Title 200', ['title', 'constructor']), 'constructor'), 'no width for constructor');
+  assert.strictEqual(L.widthsText(['Title', 'constructor'], { title: 200 }), 'Title 200', 'constructor not written');
+  // A renamed folder carries the types inside it along.
+  assert.deepStrictEqual(['People', 'People/Old', 'Peoples', ''].map((f) => L.movedFolder(f, 'People', 'Contacts')), ['Contacts', 'Contacts/Old', 'Peoples', '']);
+  // A new column may not take a field's name, a starting property's (type: place), or Bullet and Note.
+  const place = { ...post, name: 'Place', props: { type: 'place' } };
+  assert.ok(L.columnClash(place, 'Type'), 'Type marks a Place note');
+  assert.ok(L.columnClash(place, 'status'), 'already a field');
+  assert.ok(L.columnClash(place, 'Bullet') && L.columnClash(place, 'note'), 'built-in keys');
+  assert.strictEqual(L.columnClash(place, 'Clicks'), '', 'a new name is fine');
+}
 // Review fixes. 8: a row is found again by its words and the lines under it; in doubt, nothing is written.
 const blanks = '- #Post\n\t- Status:: \n- #Post\n\t- Status:: ';
 const rowsOf = (s) => L.rowsIn(s, post);
