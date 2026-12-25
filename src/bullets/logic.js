@@ -366,6 +366,16 @@ function fieldLine(line) {
   return { name: m[4].trim(), value: m[5].trim(), nameAt: m[1].length + m[2].length + m[3].length, valueAt: line.length - m[5].length, depth: m[1].replace(/\t/g, '    ').length };
 }
 
+// The last line of the bullet's own words on line i: its text may wrap onto indented lines that are neither
+// bullets nor the start of a code, math or comment block (``` ~~~ $$ %%), whose lines are never fields.
+/** @param {string[]} lines @param {number} i */
+function textEnd(lines, i) {
+  const head = listLine(lines[i]);
+  let at = i;
+  if (head) while (at + 1 < lines.length && lines[at + 1].trim() && !listLine(lines[at + 1]) && !/^\s*(```|~~~|\$\$|%%)/.test(lines[at + 1]) && depthOf(lines[at + 1]) > head.depth) at++;
+  return at;
+}
+
 // The field lines straight under the tagged bullet on line i: its own children only (not grandchildren),
 // stopping at the first line that is not deeper. -> [{ line, ...fieldLine }]
 /** @param {string[]} lines @param {number} i */
@@ -374,7 +384,7 @@ function fieldsUnder(lines, i) {
   if (!head) return [];
   const out = [];
   let child = -1;
-  for (let j = i + 1; j < lines.length; j++) {
+  for (let j = textEnd(lines, i) + 1; j < lines.length; j++) {
     if (!lines[j].trim()) break;
     const l = listLine(lines[j]);
     if (!l || l.depth <= head.depth) break;
@@ -759,11 +769,11 @@ function fieldChange(lines, i, name, to) {
     return { from: { line: f.line, ch: f.valueAt }, to: { line: f.line, ch: line.length }, text: (line[f.valueAt - 1] === ' ' ? '' : ' ') + to(f.value) };
   }
   const last = under[under.length - 1];
-  let at = last ? last.line : i;
+  let at = last ? last.line : textEnd(lines, i);
   if (last) while (at + 1 < lines.length && lines[at + 1].trim() && depthOf(lines[at + 1]) > last.depth) at++;
   const head = /** @type {NonNullable<ReturnType<typeof listLine>>} */ (listLine(lines[i]));
   // The same indent as the lines already under the bullet, or it would not count as one of its fields.
-  const kid = listLine(lines[last ? last.line : i + 1] || '');
+  const kid = listLine(lines[last ? last.line : at + 1] || '');
   const pos = { line: at, ch: lines[at].length };
   return { from: pos, to: pos, text: `\n${kid && kid.depth > head.depth ? kid.indent : childIndent(head.indent)}- ${name}:: ${to('')}` };
 }
@@ -915,4 +925,4 @@ function wikiLink(lt, own, name, inTable) {
   return `[[${lt}${lt === shown ? '' : `${inTable ? '\\|' : '|'}${shown}`}]]`;
 }
 
-export { LATER, tableTypeName, wikiLink, MIN_WIDTH, parseWidths, widthsText, colKey, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, rowEnd, rowDelete, whereValues, initials, aliasHint, withAliasRows, nameLike, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };
+export { LATER, tableTypeName, wikiLink, MIN_WIDTH, parseWidths, widthsText, colKey, own, COLORS, KINDS, KIND_NAMES, TASK, fenceAfter, starterTypes, suggestedTypes, withSuggested, iconOf, atQuery, cleanTypes, tagName, typeFor, distance, near, menuFor, folderOwner, guessFolder, listLine, anyLine, typesFit, peopleFor, pickLinks, addLink, propLinks, prop, inFolder, noteLinkFor, renameLinks, foldable, tagAtEnd, fieldLine, fieldsUnder, textEnd, gapAfter, childIndent, fieldLinesFor, bulletsIn, propKey, parseQuery, rowMatches, plain, sortRows, parseNumber, formatNumber, totals, setQueryLine, tableBlock, applyChange, blockChange, sortText, rowsIn, keepName, findRow, followRows, titleChange, fieldChange, rowChange, rowEnd, rowDelete, whereValues, initials, aliasHint, withAliasRows, nameLike, MONTHS, monthOf, dayText, chipText, dateMenu, datesFor };

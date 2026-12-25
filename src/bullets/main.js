@@ -287,7 +287,7 @@ class Bullets {
     // The folder a later suggested type (Place) shows with: at start, then each time Obsidian has read the notes'
     // properties until one is found (an in-memory pass over the notes, no file reads).
     this.app.workspace.onLayoutReady(() => this.findLaterFolders());
-    p.registerEvent(this.app.metadataCache.on('resolved', () => { if (!Object.keys(this.laterFolders).length) this.findLaterFolders(); }));
+    p.registerEvent(this.app.metadataCache.on('resolved', () => { if (this.on() && !Object.keys(this.laterFolders).length) this.findLaterFolders(); }));
     // Obsidian's own tag box answers # first; the # menu goes ahead of it on a bullet's end (it answers nothing elsewhere).
     const list = this.app.workspace.editorSuggest && this.app.workspace.editorSuggest.suggests;
     if (Array.isArray(list) && list.includes(menu)) { list.splice(list.indexOf(menu), 1); list.unshift(menu); }
@@ -347,6 +347,8 @@ class Bullets {
   canInsertTable(editor, file) {
     if (!file || !this.on()) return false;
     const { line } = editor.getCursor();
+    // Inside a Markdown table, quote or callout the block would split it.
+    if (/^\s*[|>]/.test(editor.getLine(line))) return false;
     return !this.inFence(editor, line) && !this.inFence(editor, line + 1) && !this.inProperties(editor, line) && !(line === 0 && editor.getLine(0) === '---');
   }
   // The block goes on the cursor's empty line, else under the line; a bullet's indented lines stay with it (criterion 1).
@@ -433,11 +435,15 @@ class Bullets {
     const head = bullet ? `${l.indent}${bullet}${body}` : text;
     // At the note's end or before a paragraph, blank lines go under the block too, or every click and word below lands in its last field.
     const gap = add.length ? L.gapAfter(lines, line) : { end: line, text: '', move: false };
-    const tagged = `${head}${head.endsWith(' ') ? '' : ' '}#${type.name}${add.length ? `\n${add.join('\n')}` : ''}`;
+    // The field lines go after the bullet's words, which may wrap onto the lines under it.
+    const wordsEnd = L.textEnd(lines, line);
+    const tag = `${head}${head.endsWith(' ') ? '' : ' '}#${type.name}`;
+    const fields = add.length ? `\n${add.join('\n')}` : '';
+    const after = (/** @type {number} */ at) => (at === wordsEnd ? fields : '') + (at === gap.end ? gap.text : '');
     // One transaction, so one Cmd+Z takes the tag, the field lines and the blank lines back.
     /** @type {import('obsidian').EditorChange[]} */
-    const changes = [{ from: { line, ch: 0 }, to: { line, ch: original.length }, text: gap.end === line ? tagged + gap.text : tagged }];
-    if (gap.end !== line && gap.text) changes.push({ from: { line: gap.end, ch: lines[gap.end].length }, text: gap.text });
+    const changes = [{ from: { line, ch: 0 }, to: { line, ch: original.length }, text: tag + after(line) }];
+    for (const at of new Set([wordsEnd, gap.end])) if (at !== line && after(at)) changes.push({ from: { line: at, ch: lines[at].length }, text: after(at) });
     editor.transaction({ changes });
     // The cursor goes past the fields, so they fold into their row and writing goes on below.
     if (gap.move) editor.setCursor({ line: gap.end + add.length + 2, ch: 0 });
@@ -503,7 +509,7 @@ class Bullets {
     // (Asked of the setting, not the note: a note this new is not read by Obsidian yet.)
     if (pj.ext && pj.ext.id === 'checkbox') { new Notice(`Task added to ${tf.basename}: ${r.title}.`); return; }
     this.fresh.add(tf.path);
-    if (this.replaceLine(editor, line, original, textAt, `${this.linkTo(tf, file.path, r.title)} #task`)) new Notice(`Task made: ${r.title}${project ? ` (in ${baseName(project)})` : ''}. Cmd+Z takes the link off the bullet; the task note stays.`);
+    if (this.replaceLine(editor, line, original, textAt, `${this.linkTo(tf, file.path, r.title)} #task`)) new Notice(`Task made: ${r.title}${project ? ` (in ${baseName(project)})` : ''}. Undo takes the link off the bullet; the task note stays.`);
     else new Notice(`Task made: ${r.title}. The bullet changed meanwhile, so it was not linked.`);
   }
   // The note's project (criterion 2): the note itself when it is a project, else the first project its own
@@ -561,7 +567,7 @@ class Bullets {
     // Found by an alias ("Mara" for Mara Lopez): the link shows the words typed.
     // A bullet that already links the note keeps all its words; otherwise its text was the name.
     const ok = this.replaceLine(editor, line, original, textAt, bullet + (existing && mc.getFirstLinkpathDest(existing.linkpath, file.path) === f ? `${body} #${type.name}` : `${this.linkTo(f, file.path, name)} #${type.name}`));
-    if (made) new Notice(ok ? `Made ${f.basename} in ${folder}. Cmd+Z takes the link off the bullet; the note stays.` : `Made ${f.basename} in ${folder}. The bullet changed meanwhile, so it was not linked.`);
+    if (made) new Notice(ok ? `Made ${f.basename} in ${folder}. Undo takes the link off the bullet; the note stays.` : `Made ${f.basename} in ${folder}. The bullet changed meanwhile, so it was not linked.`);
     else if (!ok) new Notice('The bullet changed meanwhile, so it was not linked.');
   }
   // A note linked from a folder found by itself makes that the type's folder (owner's call, 2026-12-22), as the
@@ -668,6 +674,7 @@ class Bullets {
     if (!pj || !pj.engine) return;
     const eng = pj.engine;
     const cfg = eng.cfg();
+    fm = eng.fm(f) || fm; // renamed task properties (Settings › Your vault) read under LifeWorld's names
     const status = String(fm[cfg.F.status] == null ? cfg.defaultStatus : fm[cfg.F.status]);
     const st = cfg.statuses.find((s) => s.value === status);
     const run = (/** @type {() => Promise<unknown>} */ fn) => fn().catch((e) => { console.error('[LifeWorld] task row', e); new Notice(`Could not change the task. ${e instanceof Error ? e.message : ''}`.trim()); });
@@ -749,8 +756,11 @@ class Bullets {
       li.dataset.lwBtType = shownName(type);
       li.style.setProperty('--lw-bt-c', colorOf(type));
       if (li.tagName === 'LI') {
-        const first = Array.from(li.childNodes).find((n) => !(n instanceof HTMLElement && (n.matches('.list-collapse-indicator, .list-bullet, input'))));
-        li.insertBefore(iconBox(createSpan(), type), first || null);
+        const skip = (/** @type {ChildNode} */ n) => (n instanceof HTMLElement ? n.matches('.list-collapse-indicator, .list-bullet, input') : n.nodeType === Node.TEXT_NODE && !(n.textContent || '').trim());
+        const first = Array.from(li.childNodes).find((n) => !skip(n));
+        // A loose list (blank lines between bullets) wraps the words in a paragraph: the icon goes inside it, after a task's box.
+        if (first instanceof HTMLElement && first.tagName === 'P') first.insertBefore(iconBox(createSpan(), type), Array.from(first.childNodes).find((n) => !skip(n)) || null);
+        else li.insertBefore(iconBox(createSpan(), type), first || null);
       }
       if (type === L.TASK || type.where === 'folder') {
         const own = Array.from(li.querySelectorAll('a.internal-link')).filter((x) => (x.closest('li') || x.closest('p')) === li);
@@ -1140,7 +1150,9 @@ class Bullets {
         // Away from the cursor, the field lines fold into one row at the end of the typed line (criterion 17);
         // on the line or its fields, they show as raw lines to type in.
         if (under.length && L.foldable(lines, 0) && !touched(ln.from, doc.line(n + under[under.length - 1].line).to)) {
-          out.push({ from: ln.to, to: ln.to, d: Decoration.widget({ widget: new FieldRow(type, under.map((fl) => ({ name: fl.name, value: fl.value, line: n + fl.line })), file.path), side: 2 }) });
+          // After the bullet's words, which may wrap onto the lines under it.
+          const rowAt = doc.line(n + L.textEnd(lines, 0)).to;
+          out.push({ from: rowAt, to: rowAt, d: Decoration.widget({ widget: new FieldRow(type, under.map((fl) => ({ name: fl.name, value: fl.value, line: n + fl.line })), file.path), side: 2 }) });
           for (const fl of under) out.push({ from: doc.line(n + fl.line).from, to: doc.line(n + fl.line).from, d: Decoration.line({ class: 'lw-bt-folded' }), line: true });
           continue;
         }
@@ -1326,7 +1338,7 @@ class AtSuggest extends EditorSuggest {
     // After a space or at the line's start only, so an email address opens nothing; "@ " is plain text.
     // Spaces are allowed: note names have them; a search that stops matching closes the menu (getSuggestions).
     const m = /(^|\s)@(?!\s)([\p{L}\p{N}_.' -]*(?:\/[^\n[\]|#^@]*)?)$/u.exec(editor.getLine(cursor.line).slice(0, cursor.ch));
-    return m && !this.b.inFence(editor, cursor.line) ? { start: { line: cursor.line, ch: cursor.ch - m[2].length - 1 }, end: cursor, query: m[2] } : null;
+    return m && !this.b.inFence(editor, cursor.line) && !this.b.inProperties(editor, cursor.line) ? { start: { line: cursor.line, ch: cursor.ch - m[2].length - 1 }, end: cursor, query: m[2] } : null;
   }
   // The type with its folder: the saved one, else one found by name for this @ (criterion 6); null when none.
   /** @param {BtType} t @param {import('obsidian').EditorSuggestContext} ctx @returns {BtType | null} */

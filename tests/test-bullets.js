@@ -388,6 +388,21 @@ assert.strictEqual(put(doc, 1, 'Status', ''), doc.replace('Published', ''));
 assert.strictEqual(put(doc, 1, 'Clicks', '5'), doc.replace('\t- Impressions::', '\t- Impressions::\n\t- Clicks:: 5'), 'a new column: its line goes after the other fields');
 assert.strictEqual(put('- A #Post\n\t- Status:: Draft\n\t\t- by Mara', 0, 'Clicks', '5'), '- A #Post\n\t- Status:: Draft\n\t\t- by Mara\n\t- Clicks:: 5', "not between a field and that field's own lines");
 assert.strictEqual(put(doc, 6, 'Clicks', '5'), `${doc}\n\t- Clicks:: 5`);
+// Release review: the bullet's text wrapped onto an indented line does not hide its fields or end up under a new one.
+const wrapped = '- A long launch post #Post\n  that wraps here\n\t- Status:: Draft';
+assert.deepStrictEqual(L.fieldsUnder(wrapped.split('\n'), 0).map((f) => [f.line, f.value]), [[2, 'Draft']]);
+assert.strictEqual(put(wrapped, 0, 'Status', 'Live'), wrapped.replace('Draft', 'Live'), 'the field under the wrapped text is found');
+assert.strictEqual(put(wrapped, 0, 'Clicks', '5'), `${wrapped}\n\t- Clicks:: 5`, 'a new field goes after the others');
+assert.strictEqual(put('- A #Post\n  wraps here', 0, 'Clicks', '5'), '- A #Post\n  wraps here\n\t- Clicks:: 5', 'with no fields yet: after the wrapped text');
+// A code block under the bullet is not its wrapped text: its lines are never fields and a new field never goes inside it.
+const coded = '- A #Post\n  ```\n  - Status:: from code\n  ```\n\t- Status:: Draft';
+assert.deepStrictEqual(L.fieldsUnder(coded.split('\n'), 0), [], 'the code block ends the bullet');
+assert.strictEqual(L.textEnd(coded.split('\n'), 0), 0);
+assert.strictEqual(put('- A #Post\n  ```\n  x\n  ```', 0, 'Clicks', '5'), '- A #Post\n\t- Clicks:: 5\n  ```\n  x\n  ```', 'a new field goes above the code block');
+assert.strictEqual(L.textEnd(wrapped.split('\n'), 0), 1, 'the wrapped line is the bullet\'s own text');
+assert.strictEqual(L.textEnd('- A #Post\n  $$\n  x = a\n  $$'.split('\n'), 0), 0, 'a math block is not wrapped text');
+assert.strictEqual(L.textEnd('- A #Post\n  %%\n  note\n  %%'.split('\n'), 0), 0, 'nor a comment block');
+assert.strictEqual(put('- A #Post\n  wraps\n  - a remark', 0, 'Clicks', '5'), '- A #Post\n  wraps\n  - Clicks:: 5\n  - a remark', 'indented like the line under the wrapped text');
 const spaced = put('- A #Post\n  - a remark', 0, 'Clicks', '5');
 assert.strictEqual(spaced, '- A #Post\n  - Clicks:: 5\n  - a remark', 'indented like the lines there');
 assert.deepStrictEqual(L.bulletsIn(spaced, post)[0].fields, { clicks: '5' }, 'and read back');

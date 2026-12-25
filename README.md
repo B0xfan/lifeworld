@@ -5,6 +5,8 @@
 LifeWorld turns your vault into a planner: a Today page for the day ahead, a Planner for the day, week
 and month, a page for every project and area, and a sidebar that keeps it all one click away. Every
 part can be switched on or off, so you can run only the Today page, only the Planner, or all of it.
+Inside your notes, typed bullets give a line a type, link people, places and dates with @, and keep
+editable tables (see Writing in your notes).
 Tasks stay plain Markdown notes with properties, so you can read, search and edit them like any other
 note, and they are still there if you turn LifeWorld off.
 
@@ -27,7 +29,7 @@ page, and remove the ones you don't use (removing a card only hides it). The car
 - Habits: tick today's habits and watch the streak grow
 - Mood: a short check-in and a page that shows how your weeks went
 - World clock: your time and any places you add, on a 24-hour sun ring or a classic dial
-- Active projects, recent notes, pinned shortcuts
+- Active projects, recent notes, pinned shortcuts (**Pin** on the card adds a note or folder from a search, × takes it off)
 - Notes: short notes that stay on the Today page until you tick them off. Pin one to keep it at the top; links to other notes open them. They live in one ordinary note (Settings, Notes file), so you can edit them by hand too
 - Latest journal entry, and a journal box that writes a line into today's daily note
 - Activity heatmap: a year of active days and your current streak
@@ -88,6 +90,70 @@ missing, with a button to pick where it went. Click a folder in the path at the 
 folder.
 
 ![The Sidebar](screenshots/sidebar-dark.png)
+
+## Writing in your notes
+
+Do your planning inside a daily note or any other note: give a line a type, link people, places and dates,
+make tasks and keep a table, without leaving the page. Turn it on with **Typed bullets** under
+**Settings → LifeWorld → Bullet types**. Off, LifeWorld leaves your bullets as they are.
+
+![Typed lines in a daily note](screenshots/notes-typed-light.png)
+
+### Give a line a type with `#`
+
+Type `#` at the end of a line and pick a type: Task, Person, Meeting, Journal, Project and any type of your
+own. The line gets the type's icon on the left and its name on the right, and the type's fields show
+underneath as one small row. Click a field to fill it in. A Meeting's People field fills itself with the
+people already linked on the line. The `#Meeting` text stays in the note, so search and other plugins still
+read it, and it shows again when your cursor is on the line.
+
+Pick **Task** and the line becomes a task note in your Tasks folder, with the project of the note you typed
+it in. Its Status, Due and Project show under it: Project opens the same project list Projects uses, and Due
+opens a calendar. The arrow left of a task rolls its rows up out of the way and opens them again.
+
+![The # menu](screenshots/hash-menu-light.png)
+
+**Add the suggested types**, under **Bullet types** in the settings, adds Meeting, Journal, Project, Goal,
+Habit, Topic, Video, Source, Company and Place, each with an icon and a colour, and finds a folder that
+matches each name (People, Companies, Places). Types you already have stay as they are. **Add a type**
+makes your own, with fields of the kinds Text, Date, Number, Choice and Link to a note. **Tana-style outline look**
+gives every note round bullet dots and thin lines down to each bullet's children.
+
+### Link notes with @
+
+Type `@` and a menu lists every type that keeps its own note in a folder (Person, Company, Place,
+Project and your own), then Date, Note (any note in the vault) and File (PDFs, images and other files).
+Pick a type to see its notes, or keep typing to search all of them at once. A name with no note yet
+offers **Add ... as a new Person** (or Company, Place and so on), which makes the note in that type's
+folder. A note's other names count too: picking an alias writes the link with that name showing. People
+show as a round badge with their initials, companies with a small badge and places with a map pin.
+
+![The @ menu](screenshots/at-menu-light.png)
+
+### Dates
+
+Dates go through the @ menu too. `@tom`, `@fri`, `@next fri`, `@dec 30` and `@2026-12-30` offer that day,
+and **@Date** lists the next days and **Pick a date…**, which opens a month calendar. The date is saved
+as a link to that day's daily note, such as `[[2026-12-30]]`, named the way your Daily notes settings say, so
+the daily note lists everything dated that day. On the page it shows as a chip: Today, Tomorrow or
+"Wed, Dec 30", faint once the day has passed. Click the chip to change or clear the date, and Cmd+click
+(Ctrl+click on Windows) to open that day's note. A month on its own (`@feb`) makes a month chip that opens
+the Planner on that month.
+
+![The date shortcut](screenshots/date-menu-light.png)
+
+### Editable tables
+
+**Insert editable table** (in the command palette and the editor's right-click menu) asks for a title and
+puts a table in the note. Each row is an ordinary bullet in your note with its fields under it, so nothing
+is locked inside the table. Use the **+** by the title to add a row and **+ Add** at the end of the header to add
+a column (a field of the row type). Click a cell to edit it. Number columns show their Sum and Average underneath.
+Click a column's name to sort by it or delete the column, drag a column's edge to make it wider, and use
+the bin at the end of a row to delete it. The **···** menu renames the table, shows only this note's rows,
+edits the row type or deletes the table. Undo (Cmd+Z, Ctrl+Z on Windows) takes back a cell edit, a sort or a
+deleted row in the open note; adding or deleting a column is not undone.
+
+![An editable table](screenshots/table-light.png)
 
 ## Where your tasks come from
 
