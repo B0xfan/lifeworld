@@ -466,7 +466,8 @@ function columnClash(type, name) {
 /** @param {string} fence @param {string} line */
 function fenceAfter(fence, line) {
   // A block may open on a bullet ("- ```js"); inside a block such a line is code.
-  const f = (fence ? /^\s*(`{3,}|~{3,})/ : /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}|~{3,})/).exec(line);
+  // A backtick opener holds no other backtick ("```npm i``` b" is inline code).
+  const f = (fence ? /^\s*(`{3,}|~{3,})/ : /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}(?!.*`)|~{3,})/).exec(line);
   if (!f) return fence;
   if (!fence) return f[1];
   // Only a bare fence line closes ("```js" inside a block does not).
@@ -479,17 +480,21 @@ function bulletsIn(text, type) {
   const lines = text.split('\n');
   const out = [];
   let fence = '';
+  // The field lines of a tagged bullet above: a value ending in a tag is no row of its own.
+  const fieldOf = new Set();
   for (let i = 0; i < lines.length; i++) {
     const was = fence;
     fence = fenceAfter(fence, lines[i]);
-    if (was || fence) continue;
-    const t = !fieldLine(lines[i]) && tagAtEnd(lines[i]);
+    if (was || fence || fieldOf.has(i)) continue;
+    const t = tagAtEnd(lines[i]);
     if (!t) continue;
+    const under = fieldsUnder(lines, i);
+    for (const fl of under) fieldOf.add(fl.line);
     const wanted = low(t.tag) === low(type.name) || type.aliases.some((a) => low(a) === low(t.tag));
     if (!wanted) continue;
     /** @type {Record<string, string>} */
     const fields = {};
-    for (const fl of fieldsUnder(lines, i)) if (!own(fields, low(fl.name))) fields[low(fl.name)] = fl.value;
+    for (const fl of under) if (!own(fields, low(fl.name))) fields[low(fl.name)] = fl.value;
     out.push({ line: i, raw: lines[i], text: t.text, fields });
   }
   return out;

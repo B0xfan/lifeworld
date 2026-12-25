@@ -238,7 +238,7 @@ class Bullets {
   }
   // The day a date box opens on: the day a value holds (a month: its 1st; a date with a time: its day), else today.
   /** @param {string} [v] */
-  startOf(v) { const d = v ? this.dayOfValue(v) || this.dayOfValue(v.trim().slice(0, 10)) : null; return d ? (L.monthOf(d) ? `${d}-01` : d) : dayOf(new Date()); }
+  startOf(v) { const d = v ? this.dayOfValue(v) || this.dayOfValue(v.trim().slice(0, 10)) : null; return d || dayOf(new Date()); }
   // Opens the day's note: the one the link finds, else its daily note made as Daily notes would (criteria 7, 9, 13).
   /** @param {string} day @param {string} linkpath @param {string} from @param {import('obsidian').PaneType | boolean} newTab */
   // A month opens its note if there is one, else the Planner on that month (month-chip job).
@@ -1069,9 +1069,7 @@ class Bullets {
             if (view.state.doc.sliceString(at, at + raw.length) !== raw) { new Notice('The date was not changed: the line changed meanwhile.'); return; }
             view.dispatch({ changes: { from, to, insert } });
           };
-          const start = L.monthOf(this.day) ? `${this.day}-01` : this.day;
-          // A month chip opens on its 1st: Set without picking another day keeps the month.
-          new DatePickModal(app, start, (day) => { if (day !== start || !L.monthOf(this.day)) change(at, at + raw.length, dayLink(day)); }, () => {
+          new DatePickModal(app, this.day, (day) => change(at, at + raw.length, dayLink(day)), () => {
             // Clear (criterion 7): the link and one space next to it go, the one after first; never the
             // space of a "- ", "- [ ] ", "> " or "## " marker, or the line would lose its bullet, quote or heading.
             const doc = view.state.doc;
@@ -1080,7 +1078,7 @@ class Bullets {
             const after = doc.sliceString(at + raw.length, at + raw.length + 1) === ' ';
             const before = !after && at > ln.from && doc.sliceString(at - 1, at) === ' ' && !/^[\s>]*([-*+]( \[.\])?|\d+[.)]( \[.\])?|#{1,6}|\[!\w+\])? $/.test(doc.sliceString(ln.from, at));
             change(before ? at - 1 : at, at + raw.length + (after ? 1 : 0), '');
-          }, (day) => open(day === start ? this.day : day)).open();
+          }, open).open();
         });
         return el;
       }
@@ -1635,13 +1633,19 @@ class TypePickModal extends SuggestModal {
 // The date box (criteria 5, 7): a month of days, Monday first like LifeWorld's other calendars, today
 // outlined, the chosen day filled. Today and Tomorrow set at once; arrows move the day, Enter sets it.
 class DatePickModal extends Modal {
-  /** @param {import('obsidian').App} app @param {string} day @param {(day: string) => unknown} done @param {() => unknown} [clear] @param {(day: string) => unknown} [openDay] */
-  constructor(app, day, done, clear, openDay) { super(app); this.day = day; this.month = day.slice(0, 7); this.done = done; this.clear = clear; this.openDay = openDay; }
+  // A month ("2027-02") opens on its 1st; Set without picking a day keeps the month (nothing is done).
+  /** @param {import('obsidian').App} app @param {string} day a day or a month @param {(day: string) => unknown} done @param {() => unknown} [clear] @param {(day: string) => unknown} [openDay] */
+  constructor(app, day, done, clear, openDay) {
+    super(app); this.whole = L.monthOf(day); this.first = this.whole ? `${day}-01` : day; this.picked = false;
+    this.day = this.first; this.month = this.first.slice(0, 7); this.done = done; this.clear = clear; this.openDay = openDay;
+  }
+  /** @param {string} day @returns {string} the month itself while no day was picked */
+  out(day) { return this.whole && !this.picked && day === this.first ? this.whole : day; }
   onOpen() {
     this.setTitle(this.clear ? 'Change the date' : 'Pick a date');
     this.modalEl.addClass('lw-date-modal');
     /** @param {number} n */
-    const move = (n) => { const { y, m, d } = partsOf(this.day); this.day = dayOf(new Date(y, m - 1, d + n)); this.month = this.day.slice(0, 7); this.draw(); return false; };
+    const move = (n) => { this.picked = true; const { y, m, d } = partsOf(this.day); this.day = dayOf(new Date(y, m - 1, d + n)); this.month = this.day.slice(0, 7); this.draw(); return false; };
     this.scope.register([], 'ArrowLeft', () => move(-1));
     this.scope.register([], 'ArrowRight', () => move(1));
     this.scope.register([], 'ArrowUp', () => move(-7));
@@ -1660,7 +1664,9 @@ class DatePickModal extends Modal {
     window.setTimeout(() => { const c = this.contentEl.querySelector('.is-chosen'); if (c && c.instanceOf(HTMLElement)) c.focus(); }, 0);
   }
   /** @param {string} day */
-  set(day) { this.close(); this.done(day); }
+  set(day) { this.close(); const d = this.out(day); if (d !== this.whole) this.done(d); }
+  /** @param {string} day */
+  pick(day) { this.picked = true; this.set(day); }
   draw() {
     const el = this.contentEl;
     el.empty();
@@ -1685,15 +1691,15 @@ class DatePickModal extends Modal {
       b.toggleClass('is-out', c.out);
       b.toggleClass('is-today', c.day === today);
       b.toggleClass('is-chosen', c.day === this.day);
-      b.addEventListener('click', () => { this.day = c.day; this.draw(); });
+      b.addEventListener('click', () => { this.picked = true; this.day = c.day; this.draw(); });
       b.addEventListener('dblclick', () => this.set(c.day));
     }
     const s = new Setting(el).setClass('lw-date-buttons')
-      .addButton((b) => b.setButtonText('Today').onClick(() => this.set(today)))
-      .addButton((b) => b.setButtonText('Tomorrow').onClick(() => { const { y: ty, m: tm, d: td } = partsOf(today); this.set(dayOf(new Date(ty, tm - 1, td + 1))); }));
+      .addButton((b) => b.setButtonText('Today').onClick(() => this.pick(today)))
+      .addButton((b) => b.setButtonText('Tomorrow').onClick(() => { const { y: ty, m: tm, d: td } = partsOf(today); this.pick(dayOf(new Date(ty, tm - 1, td + 1))); }));
     if (this.clear) s.addButton((b) => b.setButtonText('Clear').onClick(() => { this.close(); if (this.clear) this.clear(); }));
     // A phone has no Cmd+click: the box opens the day too.
-    if (this.openDay) s.addButton((b) => b.setButtonText('Open day').onClick(() => { this.close(); if (this.openDay) this.openDay(this.day); }));
+    if (this.openDay) s.addButton((b) => b.setButtonText('Open day').onClick(() => { this.close(); if (this.openDay) this.openDay(this.out(this.day)); }));
     s.addButton((b) => b.setButtonText('Set').setCta().onClick(() => this.set(this.day)));
     const chosen = /** @type {HTMLElement | null} */ (grid.querySelector('.is-chosen'));
     if (chosen) chosen.focus();

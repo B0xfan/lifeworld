@@ -431,6 +431,10 @@ assert.strictEqual(L.rowChange(['- ```js', '  foo()', '  ```'], { ...post, where
   assert.strictEqual(L.fenceAfter('```', '- ```'), '```', 'inside a block, a bulleted fence line is code, not a close');
   // A text cell ending in the table's own tag is a value, not a second row.
   assert.deepStrictEqual(L.bulletsIn('- a #Post\n\t- Status:: see #Post', post).map((x) => x.line), [0], 'a field value ending in the tag is no row');
+  // Review r3: a row whose words hold "::" is still a row; inline code with triple backticks opens no block.
+  assert.deepStrictEqual(L.bulletsIn('- Use std::vector here #Post', post).map((x) => x.line), [0], 'a row with :: in its words is a row');
+  assert.strictEqual(L.fenceAfter('', '- ```npm i``` installs it'), '', 'inline triple backticks open no block');
+  assert.strictEqual(L.bulletsIn('- ```npm i``` installs it\n- b #Post', post).length, 1, 'and the row below is found');
   // A field line is added with the indent of the lines already under the bullet, so both are its fields.
   const two = ['- Pick host', '  - Publish:: 2027-01-01'];
   assert.strictEqual(L.kidIndent(two, 0), '  ', 'the indent already under it');
